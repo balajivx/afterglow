@@ -29,6 +29,8 @@ public final class LowSignal {
         public final boolean settings, extras;   // app's own settings applied; daemon extras applied
         public final Intent consent;              // VPN consent to show (DNS accelerator), or null
         public boolean extrasPending;             // OFF: the helper's extras still wait to be undone
+        public boolean otherVpn;                  // ON: another VPN (e.g. FreeVPN) is on, so the focus filter waits
+        public boolean keep5g;                    // ON: 5G was strong, so the helper skipped the 4G lock
         Result(boolean settings, boolean extras, Intent consent) { this.settings = settings; this.extras = extras; this.consent = consent; }
     }
 
@@ -41,12 +43,26 @@ public final class LowSignal {
      */
     public static Result turnOn(Context ctx) {
         Context c = ctx.getApplicationContext();
+        // The record (LowSignalLog): how things were just before, with a quick connection test.
+        org.json.JSONObject before = LowSignalLog.moment(c, true, true);
+        // 4G lock only when 5G isn't strong: moving off a good 5G signal only slows things down.
+        boolean keep5g = LowSignalLog.strong5g(c);
         boolean settings = SecureSettings.lowSignalOn(c);
-        boolean extras = DaemonClient.sendOk("BOOST_ON");   // helper extras, if it's running
+        boolean extras = DaemonClient.sendOk(keep5g ? "BOOST_ON keep5g" : "BOOST_ON");   // helper extras, if it's running
+        LowSignalLog.started(c, before, !extras ? "no helper" : keep5g ? "skipped" : "on");
+        // ...and again once it has settled
+        new Thread(() -> {
+            try { Thread.sleep(20_000); } catch (InterruptedException ignored) { }
+            if (isActive(c)) LowSignalLog.add(c, "during", LowSignalLog.moment(c, true));
+        }, "LowSignalLog").start();
         Adblock.prefs(c).edit().putBoolean(K_EXTRAS_ON, extras || Adblock.prefs(c).getBoolean(K_EXTRAS_ON, false))
                 .remove(K_EXTRAS_PENDING_OFF).apply();
+        boolean otherVpn = Adblock.otherVpnInUse(c);
         Intent consent = onEnabled(c);
-        return new Result(settings, extras, consent);
+        Result r = new Result(settings, extras, consent);
+        r.otherVpn = otherVpn;
+        r.keep5g = keep5g;
+        return r;
     }
 
     /** Low signal OFF: every setting back exactly. Never call on the main thread. */
@@ -64,6 +80,7 @@ public final class LowSignal {
         else Adblock.privateDnsRestore(c);
         Result r = new Result(settings, extras, null);
         r.extrasPending = extrasPendingOff(c);
+        new Thread(() -> LowSignalLog.add(c, "after", LowSignalLog.moment(c, true)), "LowSignalLog").start();
         return r;
     }
 
@@ -84,6 +101,9 @@ public final class LowSignal {
             return "Low signal OFF. Data Saver and the 4G lock stay on until the helper runs again (it then undoes them), "
                     + "or turn them off in Settings";
         if (!on) return "Low signal OFF: settings restored";
+        if (r.otherVpn && r.settings) return "Low signal ON (settings only: another VPN, e.g. FreeVPN, is on, so the "
+                + "app on screen isn't prioritised)";
+        if (r.settings && r.extras && r.keep5g) return "Low signal ON: data goes to the app on screen · 5G kept (strong signal)";
         if (r.settings && r.extras) return "Low signal ON: data goes to the app on screen · 4G lock";
         if (r.settings) return "Low signal ON: data goes to the app on screen";
         return "Low signal ON: only partly (run install.sh with the phone on USB to grant the permissions)";
@@ -99,6 +119,9 @@ public final class LowSignal {
                     .putString(K_PREV_MODE, Adblock.mode(c)).apply();
         }
         Intent consent = null;
+        // Another VPN (e.g. FreeVPN) is on: keep it. The settings part of Low signal still applies; the focus filter
+        // (which needs Pixel Controls' own VPN) waits until that VPN is off and Low signal is turned on again.
+        if (Adblock.otherVpnInUse(c)) return null;
         // Lite adblock uses strict encrypted DNS, the first thing to fail on weak signal: use the
         // local accelerator instead while Low signal is on.
         if (Adblock.MODE_DNS.equals(Adblock.mode(c))) consent = Adblock.setMode(c, Adblock.MODE_VPN);

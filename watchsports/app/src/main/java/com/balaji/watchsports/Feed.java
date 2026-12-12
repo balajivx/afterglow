@@ -417,6 +417,7 @@ final class Feed {
         Item next = null, last = null;
         for (int i = 0; i < leagues.length(); i++) {
             String league = leagues.getJSONObject(i).optString("id");
+            boolean ipl = isIpl(leagues.getJSONObject(i));   // every IPL match is a favourite too (2026-11-27)
             JSONArray events = leagues.getJSONObject(i).optJSONArray("events");
             for (int j = 0; events != null && j < events.length(); j++) {
                 JSONObject e = events.getJSONObject(j);
@@ -440,11 +441,12 @@ final class Feed {
                         scores.append(c.optString("abbreviation")).append(' ').append(score);
                     }
                 }
-                if (india == null)
+                if (india == null && !ipl)
                     continue;
                 Item it = new Item();
                 it.sport = CRICKET;
-                it.senior = senior;
+                it.senior = senior || ipl;   // "senior" = a favourite match (India's main side, or the IPL)
+                if (ipl) it.tag = "IPL";
                 // The format, from the match itself: league names are series ("India tour of
                 // New Zealand 2026/27").
                 JSONObject cls = e.optJSONObject("class");
@@ -453,12 +455,12 @@ final class Feed {
                 it.ref = league + "/" + e.optString("id");
                 it.time = parseTime(e.optString("date"));
                 it.head = e.optString("shortName", e.optString("name"));
-                it.shortTitle = india.optString("abbreviation", "IND");
+                it.shortTitle = india == null ? "IPL" : india.optString("abbreviation", "IND");
                 String state = e.optString("status");
                 if ("in".equals(state)) {
                     it.live = true;
                     it.body = scores.length() > 0 ? scores.toString() : e.optString("summary");
-                    String s = india.optString("score");
+                    String s = india == null ? "" : india.optString("score");
                     it.shortText = s.isEmpty() ? "LIVE" : s.replaceAll("\\s*\\(.*", "");
                     it.end = it.time + cricketLength(it.competition);
                     // Stumps on day N: play resumes about N days after the first day's start (half
@@ -487,7 +489,7 @@ final class Feed {
                     String result = full == null ? ""
                             : full.optString("summary").replaceAll("\\s*\\([^)]*\\)\\s*$", "");
                     it.body = result.isEmpty() ? scores.toString() : result;
-                    it.shortText = india.optBoolean("winner") ? "WON"
+                    it.shortText = india == null ? "FT" : india.optBoolean("winner") ? "WON"
                             : result.toLowerCase(Locale.UK).contains("won") ? "LOST" : "–";
                     if (last == null || it.time > last.time)
                         last = it;
@@ -498,6 +500,11 @@ final class Feed {
             out.add(next);
         if (last != null)
             out.add(last);
+    }
+
+    /** The Indian Premier League in ESPN's cricket feed (its id has been 8048; the name is the sure test). */
+    static boolean isIpl(JSONObject league) {
+        return "8048".equals(league.optString("id")) || league.optString("name").contains("Indian Premier League");
     }
 
     // ---- Arsenal (TheSportsDB)
@@ -518,6 +525,12 @@ final class Feed {
             it.body = it.live ? "On now · score at full time"
                     : when(it.time) + "  ·  " + e.optString("strLeague").replace("English ", "");
             it.shortText = it.live ? "LIVE" : clock(it.time);
+            if (it.live) {
+                try {
+                    arsenalLive(it);   // ESPN has the live score the free feed lacks
+                } catch (Exception ignored) {
+                }
+            }
             out.add(it);
         }
         JSONArray last = new JSONObject(get(SPORTSDB + "eventslast.php?id=" + ARSENAL)).optJSONArray("results");
@@ -539,6 +552,123 @@ final class Feed {
             it.shortText = wdl + " " + us + "-" + them;
             out.add(it);
         }
+    }
+
+    /** Arsenal's team id at ESPN (any competition: league, cups, Champions League). */
+    static final String ESPN_ARSENAL = "359";
+
+    /**
+     * Live Mode (v1.9): Arsenal's live score from ESPN, which TheSportsDB's free key doesn't give. Finds the match
+     * in Arsenal's ESPN schedule (within 3 h of kick-off), then its league's scoreboard for the score and minute.
+     * Two small requests, only while the match is on. At full time the item becomes a result.
+     */
+    private static void arsenalLive(Item it) throws Exception {
+        String slug = null, id = null;
+        for (String q : new String[]{"?fixture=true", ""}) {
+            JSONArray ev = new JSONObject(get(ESPN_LEAGUE + "all/teams/" + ESPN_ARSENAL + "/schedule" + q)).optJSONArray("events");
+            for (int i = 0; ev != null && i < ev.length() && id == null; i++) {
+                JSONObject e = ev.getJSONObject(i);
+                if (Math.abs(parseTime(e.optString("date")) - it.time) < 3 * 3600_000L) {
+                    id = e.optString("id");
+                    JSONObject lg = e.optJSONObject("league");
+                    slug = lg == null ? null : lg.optString("slug", null);
+                }
+            }
+            if (id != null) break;
+        }
+        if (id == null || slug == null) return;
+        applyFootballScore(get(ESPN_LEAGUE + slug + "/scoreboard?dates=" + yyyymmdd(it.time)), id, it);
+    }
+
+    /** Puts the score of event [id] from an ESPN soccer scoreboard on [it]: "ARS 1–0 MCI · 67'". Testable. */
+    static void applyFootballScore(String json, String id, Item it) throws Exception {
+        JSONArray ev = new JSONObject(json).optJSONArray("events");
+        for (int i = 0; ev != null && i < ev.length(); i++) {
+            JSONObject e = ev.getJSONObject(i);
+            if (!id.equals(e.optString("id"))) continue;
+            JSONObject c = e.getJSONArray("competitions").getJSONObject(0);
+            JSONObject st = c.getJSONObject("status");
+            String state = st.getJSONObject("type").optString("state");
+            String detail = st.getJSONObject("type").optString("shortDetail");
+            String hA = "", aA = "", hS = "0", aS = "0";
+            JSONArray cs = c.getJSONArray("competitors");
+            for (int k = 0; k < cs.length(); k++) {
+                JSONObject x = cs.getJSONObject(k);
+                String ab = x.getJSONObject("team").optString("abbreviation"), sc = x.optString("score", "0");
+                if ("home".equals(x.optString("homeAway"))) { hA = ab; hS = sc; } else { aA = ab; aS = sc; }
+            }
+            boolean home = hA.equals("ARS");
+            int us = Integer.parseInt(home ? hS : aS), them = Integer.parseInt(home ? aS : hS);
+            String line = hA + " " + hS + "–" + aS + " " + aA;
+            if ("in".equals(state)) {
+                it.body = line + "  ·  " + detail;
+                it.shortText = us + "-" + them;
+            } else if ("post".equals(state)) {
+                String wdl = us > them ? "W" : us < them ? "L" : "D";
+                it.live = false;
+                it.past = true;
+                it.head = line;
+                it.body = (wdl.equals("W") ? "Won" : wdl.equals("L") ? "Lost" : "Drew") + "  ·  " + day(it.time);
+                it.shortText = wdl + " " + us + "-" + them;
+            }
+            return;
+        }
+    }
+
+    /** Ferrari's drivers, as ESPN names them (its F1 feed has no team). */
+    static final String[] FERRARI_DRIVERS = {"Leclerc", "Hamilton"};
+    static final String ESPN_F1 = "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard";
+
+    /**
+     * Live Mode (v1.9): the running order of the F1 session on now, from ESPN: "Lap 23/50 · VER leads · LEC P4 HAM P7".
+     * Jolpica only has results after the race. Leaves [it] as it was when ESPN has no order yet. Testable.
+     */
+    static void applyF1Order(String json, Item it) throws Exception {
+        JSONArray ev = new JSONObject(json).optJSONArray("events");
+        for (int i = 0; ev != null && i < ev.length(); i++) {
+            JSONArray comps = ev.getJSONObject(i).optJSONArray("competitions");
+            for (int j = 0; comps != null && j < comps.length(); j++) {
+                JSONObject c = comps.getJSONObject(j);
+                if (!"in".equals(c.getJSONObject("status").getJSONObject("type").optString("state"))) continue;
+                JSONArray cs = c.optJSONArray("competitors");
+                if (cs == null || cs.length() == 0) return;
+                String leader = null;
+                StringBuilder fer = new StringBuilder();
+                String best = null;
+                for (int k = 0; k < cs.length(); k++) {
+                    JSONObject x = cs.getJSONObject(k);
+                    JSONObject a = x.optJSONObject("athlete");
+                    String name = a == null ? "" : a.optString("displayName", a.optString("shortName"));
+                    String code = code(name);
+                    int pos = x.optInt("order", k + 1);
+                    if (pos == 1) leader = code;
+                    for (String f : FERRARI_DRIVERS) {
+                        if (name.contains(f)) {
+                            if (fer.length() > 0) fer.append(' ');
+                            fer.append(code).append(" P").append(pos);
+                            if (best == null) best = code + " P" + pos;
+                        }
+                    }
+                }
+                String session = c.optJSONObject("type") == null ? "" : c.getJSONObject("type").optString("abbreviation");
+                int lap = c.getJSONObject("status").optInt("period", 0);
+                StringBuilder b = new StringBuilder();
+                if ("Race".equals(session) && lap > 0) b.append("Lap ").append(lap).append("  ·  ");
+                else if (!session.isEmpty()) b.append(session).append("  ·  ");
+                if (leader != null) b.append(leader).append(" leads");
+                if (fer.length() > 0) b.append("  ·  ").append(fer);
+                it.body = b.toString();
+                if (best != null) it.shortText = best;
+                return;
+            }
+        }
+    }
+
+    /** "Charles Leclerc" / "C. Leclerc" -> "LEC". */
+    static String code(String name) {
+        String[] w = name.trim().split("\\s+");
+        String last = w[w.length - 1].replaceAll("[^A-Za-zÀ-ÿ]", "");
+        return (last.length() >= 3 ? last.substring(0, 3) : last).toUpperCase(java.util.Locale.ROOT);
     }
 
     // ---- Formula 1 (Jolpica), Ferrari first
@@ -576,6 +706,15 @@ final class Feed {
                 }
             }
             it.time = earliest;
+            // A session under way (v1.9): qualifying or a sprint counts as live too, not only the race.
+            for (java.util.Map.Entry<Long, String> e : weekend.entrySet()) {
+                long len = "Race".equals(e.getValue()) ? 2 * 3600_000L : 3600_000L;
+                if (now >= e.getKey() && now < e.getKey() + len) {
+                    it.time = e.getKey();
+                    sessionName = e.getValue();
+                    break;
+                }
+            }
             StringBuilder ws = new StringBuilder();
             for (java.util.Map.Entry<Long, String> e : weekend.entrySet()) {
                 if (ws.length() > 0)
@@ -585,9 +724,15 @@ final class Feed {
             it.sessions = ws.toString();
             it.head = r.optString("raceName").replace("Grand Prix", "GP");
             it.shortTitle = "F1";
-            it.live = now >= it.time && now < it.time + 2 * 3600_000L;
+            it.live = now >= it.time && now < it.time + ("Race".equals(sessionName) ? 2 * 3600_000L : 3600_000L);
             it.body = it.live ? sessionName + " on now" : when(it.time) + "  ·  " + sessionName;
             it.shortText = it.live ? "LIVE" : clock(it.time);
+            if (it.live) {
+                try {
+                    applyF1Order(get(ESPN_F1), it);   // the running order, Ferraris picked out
+                } catch (Exception ignored) {
+                }
+            }
             out.add(it);
         }
         JSONArray last = new JSONObject(get(JOLPICA + "last/results.json")).getJSONObject("MRData")
@@ -654,10 +799,45 @@ final class Feed {
         }
     }
 
+    /**
+     * A followed "other" match (LiveMode): fetches only its own feed (ESPN cricket, tennis, or the one football
+     * league's scoreboard: 1 request instead of otherScores' 10), puts the answer in place of that feed's part of
+     * the other-scores cache, and returns everything cached (other scores included). On failure, the cache as is.
+     */
+    static List<Item> loadOther(java.io.File cache, String tag, String competition) {
+        java.io.File f = new java.io.File(cache, "sport" + OTHER + ".json");
+        try {
+            List<Item> got = new ArrayList<>();
+            if ("TENNIS".equals(tag)) {
+                parseOtherTennis(get(ESPN_TENNIS), got);
+            } else if ("FOOTBALL".equals(tag)) {
+                String code = null;
+                for (String[] lg : FOOTBALL_LEAGUES) if (lg[1].equals(competition)) code = lg[0];
+                if (code == null) throw new IOException("unknown league " + competition);
+                parseLeagueFootball(java.util.Collections.singletonList(get(ESPN_LEAGUE + code + "/scoreboard")), competition, got);
+            } else {
+                parseOtherCricket(get(ESPN), got);
+            }
+            List<Item> kept = restore(f);
+            List<Item> out = new ArrayList<>();
+            if (kept != null) for (Item i : kept) {
+                boolean same = tag.equals(i.tag) && (!"FOOTBALL".equals(tag) || java.util.Objects.equals(competition, i.competition));
+                if (!same) out.add(i);
+            }
+            out.addAll(got);
+            save(f, out);
+            lastFetched = 1;
+        } catch (Exception e) {
+            lastFetched = 0;
+        }
+        return cached(cache, true);
+    }
+
     static void parseOtherCricket(String json, List<Item> out) throws Exception {
         JSONArray leagues = new JSONObject(json).getJSONArray("sports").getJSONObject(0).getJSONArray("leagues");
         List<Item> candidates = new ArrayList<>();
         for (int i = 0; i < leagues.length(); i++) {
+            if (isIpl(leagues.getJSONObject(i))) continue;   // the IPL is under My favourites
             JSONArray events = leagues.getJSONObject(i).optJSONArray("events");
             for (int j = 0; events != null && j < events.length(); j++) {
                 JSONObject e = events.getJSONObject(j);
@@ -746,6 +926,7 @@ final class Feed {
                 Item it = new Item();
                 it.sport = OTHER;
                 it.tag = "FOOTBALL";
+                it.competition = league;   // a followed match re-fetches only its own league (LiveMode)
                 it.head = n1 + " v " + n2;
                 it.time = parseTime(e.optString("date"));
                 String s1 = home.optString("score", ""), s2 = away.optString("score", "");

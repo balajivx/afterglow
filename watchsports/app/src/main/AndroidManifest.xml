@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Sports on the wrist: India cricket, Arsenal and Formula 1 (Ferrari first). An app with the full picture,
      and a watch-face widget (complication) with the one thing that matters now. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- the Moments buzz (wickets and results) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- to skip a check when there's no network (the watch asleep, or away from the phone) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Live mode: a check every 2 minutes during play, kept awake for the fetch, and planned again after a restart -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Battery watchdog: screen-on time (usage events) and the "Turn off" button for Wireless debugging.
+         Both granted over adb at install (appops GET_USAGE_STATS allow; pm grant WRITE_SECURE_SETTINGS). -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <application
         android:icon="@drawable/icon"
@@ -23,6 +32,20 @@
         </activity>
 
         <activity android:name=".DetailActivity" android:exported="false" />
+
+        <receiver android:name=".BatteryGuard" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".FplDeadlineComplication$Refresh" android:exported="false" />
+
+        <receiver android:name=".LiveMode" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".NextUpComplication"

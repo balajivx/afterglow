@@ -78,20 +78,31 @@ public final class Fpl {
         }
     }
 
-    /** Formats remaining time in days and hours: "10d 1h", "4h 25m", "35m", or "LIVE". */
+    static final long MIN = 60_000L, HOUR = 3600_000L, DAY = 24 * HOUR;
+
+    /**
+     * One unit, so it fits the face's 78 px reading at 34 px (1 Dec 2026: "23h 59m" was 102 px and got cut off):
+     * 2 days or more "6d"; under 2 days "35h" (so "1d" never hides 23 hours); the last hour "45m"; then "LIVE".
+     * Always rounded down, so it never shows more time than is left.
+     */
     public static String formatRemaining(long deadlineMs, long now) {
-        long remaining = deadlineMs - now;
-        if (remaining <= 0) return "LIVE";
-        long days = remaining / (24 * 3600_000L);
-        long hours = (remaining % (24 * 3600_000L)) / 3600_000L;
-        long minutes = (remaining % 3600_000L) / 60_000L;
-        if (days > 0) {
-            return days + "d " + hours + "h";
-        }
-        if (hours > 0) {
-            return hours + "h " + minutes + "m";
-        }
-        return minutes + "m";
+        long r = deadlineMs - now;
+        if (r <= 0) return "LIVE";
+        long u = unit(r);
+        long n = Math.max(1, r / u);
+        return n + (u == DAY ? "d" : u == HOUR ? "h" : "m");
+    }
+
+    static long unit(long remaining) {
+        return remaining >= 2 * DAY ? DAY : remaining >= HOUR ? HOUR : MIN;
+    }
+
+    /** When formatRemaining's text next changes (the face is refreshed then, not on a timer). */
+    public static long nextChange(long deadlineMs, long now) {
+        long r = deadlineMs - now;
+        if (r <= 0) return -1;
+        long u = unit(r);
+        return deadlineMs - (r / u) * u + 1;
     }
 
     /** Progress % towards deadline across a 7-day window (0 to 100). */

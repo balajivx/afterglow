@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         if (ticker != null) tick.removeCallbacks(ticker); // nothing runs once the app is left
+        tick.removeCallbacks(liveReload);
     }
 
     /** The time, small, at the top of the round screen (it scrolls away with the list). */
@@ -90,13 +91,39 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    /** While the app is on screen and a favourite is in play: reload that sport every minute (Live mode or not;
+     *  the screen is on anyway, and the app stops when it's left). */
+    static final long OPEN_RELOAD_MS = 60_000L;
+    private final Runnable liveReload = () -> new Thread(() -> {
+        long now = System.currentTimeMillis();
+        java.util.Set<Integer> sports = LiveMode.due(Feed.cached(getCacheDir(), true), now);
+        if (sports.isEmpty()) return;
+        List<Feed.Item> items = Feed.load(getCacheDir(), true, sports);
+        if (Feed.lastFetched > 0) {
+            Moments.check(this, items);
+            getSharedPreferences("fetch", MODE_PRIVATE).edit().putLong("appAt", now).apply();
+            ComplicationDataSourceUpdateRequester.create(this, new ComponentName(this, NextUpComplication.class)).requestUpdateAll();
+        }
+        runOnUiThread(() -> { if (!isFinishing()) { int y = scroll.getScrollY(); show(items); scroll.post(() -> scroll.scrollTo(0, y)); planLive(items); } });
+    }).start();
+
+    private void planLive(List<Feed.Item> items) {
+        tick.removeCallbacks(liveReload);
+        if (!LiveMode.due(items, System.currentTimeMillis()).isEmpty()) tick.postDelayed(liveReload, OPEN_RELOAD_MS);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        LiveMode.resume(this);
+        BatteryGuard.schedule(this);
+        // The last scores straight away, then everything fresh from the feeds (every time the app opens).
+        List<Feed.Item> kept = Feed.cached(getCacheDir(), true);
+        if (!kept.isEmpty()) show(kept);
         new Thread(() -> {
             List<Feed.Item> items = Feed.load(getCacheDir(), true);
             if (Feed.lastFetched > 0) Moments.check(this, items); // fresh news since the last look: buzz for it
-            runOnUiThread(() -> show(items));
+            runOnUiThread(() -> { show(items); planLive(items); });
             // Trigger complication refresh with fresh data
             // Everything was just fetched and cached: the widget shows it without going online again.
             long now = System.currentTimeMillis();
@@ -116,14 +143,57 @@ public class MainActivity extends Activity {
             return;
         }
 
-        Feed.Item h = Feed.headline(items, System.currentTimeMillis());
-        heroItem = h;
-        ring.set(h == null ? null : Ring.of(h, System.currentTimeMillis()), h == null ? RED : accent(h.sport));
-        if (h != null) hero(h);
+        // Get all live matches for cycling
+        List<Feed.Item> liveMatches = Feed.liveMatches(items);
+        if (!liveMatches.isEmpty()) {
+            // Cycle through live matches every 30 seconds
+            long now = System.currentTimeMillis();
+            int index = (int)((now / 30_000L) % liveMatches.size());
+            heroItem = liveMatches.get(index);
+            ring.set(Ring.of(heroItem, now), accent(heroItem.sport));
+            hero(heroItem);
+
+            // Update hero card every 30 seconds for cycling
+            ticker = () -> {
+                long t = System.currentTimeMillis();
+                List<Feed.Item> curLive = Feed.liveMatches(items, t);
+                if (curLive.isEmpty()) {
+                    runOnUiThread(() -> show(items));
+                    return;
+                }
+                int newIndex = (int)((t / 30_000L) % curLive.size());
+                Feed.Item newHero = curLive.get(newIndex);
+                if (newHero != heroItem) {
+                    heroItem = newHero;
+                    ring.set(Ring.of(heroItem, t), accent(heroItem.sport));
+                    runOnUiThread(() -> {
+                        list.removeAllViews();
+                        list.addView(clock(this));
+                        hero(heroItem);
+                        // Re-add other sections
+                        mainHeader("★  MY FAVOURITES", RED);
+                        section("India & IPL cricket", Feed.CRICKET, RED, items);
+                        section("Arsenal", Feed.FOOTBALL, RED, items);
+                        section("Formula 1", Feed.F1, YELLOW, items);
+                        mainHeader("OTHER SCORES", WHITE);
+                        otherSection(items);
+                        settings();
+                    });
+                }
+                tick.postDelayed(ticker, 30_000);
+            };
+            tick.postDelayed(ticker, 30_000);
+        } else {
+            // No live matches - use headline logic
+            Feed.Item h = Feed.headline(items, System.currentTimeMillis());
+            heroItem = h;
+            ring.set(h == null ? null : Ring.of(h, System.currentTimeMillis()), h == null ? RED : accent(h.sport));
+            if (h != null) hero(h);
+        }
 
         // Section 1: My Favorites
         mainHeader("★  MY FAVOURITES", RED);
-        section("India cricket", Feed.CRICKET, RED, items);
+        section("India & IPL cricket", Feed.CRICKET, RED, items);
         section("Arsenal", Feed.FOOTBALL, RED, items);
         section("Formula 1", Feed.F1, YELLOW, items);
 
@@ -145,6 +215,27 @@ public class MainActivity extends Activity {
                 getSharedPreferences("moments", MODE_PRIVATE).edit().putBoolean("on", on).apply());
         list.addView(buzz);
         list.addView(text("India take a wicket: two taps · India lose one: a long buzz · results: three taps", 11, DIM, false, Gravity.START));
+
+        android.widget.Switch live = new android.widget.Switch(this);
+        live.setText("Live mode: scores every 2 min");
+        live.setTextColor(WHITE);
+        live.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        live.setChecked(LiveMode.on(this));
+        live.setOnCheckedChangeListener((v, on) -> {
+            LiveMode.set(this, on);
+            if (on) android.widget.Toast.makeText(this, LiveMode.describe(this), android.widget.Toast.LENGTH_LONG).show();
+        });
+        list.addView(live);
+        list.addView(text("For the matches you care about: the face follows whichever favourite is live (India, Arsenal, F1) every 2 min instead of 15-30, and switches itself off when that match ends. With none live it waits and reminds you hourly (quietly at night). Uses more battery while a match is on. To follow one particular match (any sport here), open it and tap Live scores.", 11, DIM, false, Gravity.START));
+
+        android.widget.Switch guard = new android.widget.Switch(this);
+        guard.setText("Battery watchdog");
+        guard.setTextColor(WHITE);
+        guard.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        guard.setChecked(BatteryGuard.on(this));
+        guard.setOnCheckedChangeListener((v, on) -> BatteryGuard.set(this, on));
+        list.addView(guard);
+        list.addView(text("Tells you if Wireless debugging is left on, Wi-Fi stays on with your phone nearby, or the watch drains fast while idle. Quiet at night unless severe. No battery cost.", 11, DIM, false, Gravity.START));
     }
 
     /** F1 extras for a card: the weekend's stations (next race) or the Ferraris on the grid (last race). */
@@ -324,10 +415,13 @@ public class MainActivity extends Activity {
             card.setBackground(bg);
 
             String statusTag = i.live ? "LIVE" : i.past ? "FT" : "UPCOMING";
-            String tag = (i.tag != null ? i.tag + " · " : "") + statusTag;
+            String tag = (i.tag != null ? i.tag + " · " : "") + statusTag + (LiveMode.following(this, i) ? " · FOLLOWING" : "") + (Pin.is(this, i) ? " · ON FACE" : "");
             card.addView(text(tag, 11, i.live ? highlightColor : DIM, true, Gravity.START));
             card.addView(text(i.head, 15, WHITE, true, Gravity.START));
             card.addView(text(i.body, 13, i.live ? YELLOW : DIM, false, Gravity.START));
+            // Tap: the match on its own, with its "Live scores" button (v2.2)
+            card.setClickable(true);
+            card.setOnClickListener(v -> startActivity(DetailActivity.open(this, i)));
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(6);
@@ -352,7 +446,7 @@ public class MainActivity extends Activity {
             bg.setCornerRadius(dp(14));
             if (i.live) bg.setStroke(dp(2), color);
             card.setBackground(bg);
-            String tag = i.live ? "LIVE" : i.past ? "LAST" : "NEXT";
+            String tag = (i.live ? "LIVE" : i.past ? "LAST" : "NEXT") + (LiveMode.following(this, i) ? " · FOLLOWING" : "") + (Pin.is(this, i) ? " · ON FACE" : "");
             card.addView(text(tag, 11, i.live ? color : DIM, true, Gravity.START));
             card.addView(text(i.head, 15, WHITE, true, Gravity.START));
             card.addView(text(i.body, 13, i.live ? YELLOW : DIM, false, Gravity.START));

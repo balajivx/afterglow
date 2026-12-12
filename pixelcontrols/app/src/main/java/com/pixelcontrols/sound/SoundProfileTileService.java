@@ -19,6 +19,10 @@ public class SoundProfileTileService extends TileService {
     private static final String TAG = "SoundProfileTile";
     private BroadcastReceiver audioReceiver;
     private int lastReportedProfile = -1;
+    private int pendingProfile = -1;   // profile being applied right now (main thread only)
+    private static final java.util.concurrent.ExecutorService WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
 
     @Override
     public void onCreate() {
@@ -71,25 +75,41 @@ public class SoundProfileTileService extends TileService {
         // Apply right here so the Quick Settings panel stays open. This works once install.sh has set the
         // CONTROL_AUDIO app-op to allow (Android 16+ otherwise ignores volume changes from the background); if Android
         // still refuses, fall back to applying from an invisible screen (that closes the panel).
-        int next = SoundProfileManager.nextProfile(this);
-        SoundProfileManager.Result r = SoundProfileManager.applyProfile(this, next);
-        if (r == SoundProfileManager.Result.BLOCKED_IN_BACKGROUND) {
-            Log.i(TAG, "background change refused: applying from the front instead");
-            com.pixelcontrols.TileLaunch.open(this, new Intent(this, SoundApplyActivity.class)
-                    .putExtra(SoundApplyActivity.EXTRA_PROFILE, next), 22);
-        } else if (r == SoundProfileManager.Result.NO_ACCESS) {
-            Toast.makeText(this, SoundProfileManager.message(r, next), Toast.LENGTH_LONG).show();
-            com.pixelcontrols.TileLaunch.open(this, SoundProfileManager.notificationPolicyAccessIntent(), 21);
-        }
-        lastReportedProfile = -1;
-        updateTileState();
+        // The tile shows the new profile at once and the change runs off the main thread: Android's own ringer
+        // switch takes 100-160 ms for vibrate (it mutes the ring + notification streams too), which made
+        // Normal -> Silent feel slow. Taps made meanwhile continue from the profile being applied.
+        int from = pendingProfile >= 0 ? pendingProfile : SoundProfileManager.detectProfile(this);
+        final int next = (from + 1) % 3;
+        pendingProfile = next;
+        showProfile(next);
+        WORKER.execute(() -> {
+            SoundProfileManager.Result r = SoundProfileManager.applyProfile(this, next);
+            MAIN.post(() -> {
+                if (pendingProfile == next) pendingProfile = -1;
+                if (r == SoundProfileManager.Result.BLOCKED_IN_BACKGROUND) {
+                    Log.i(TAG, "background change refused: applying from the front instead");
+                    com.pixelcontrols.TileLaunch.open(this, new Intent(this, SoundApplyActivity.class)
+                            .putExtra(SoundApplyActivity.EXTRA_PROFILE, next), 22);
+                } else if (r == SoundProfileManager.Result.NO_ACCESS) {
+                    Toast.makeText(this, SoundProfileManager.message(r, next), Toast.LENGTH_LONG).show();
+                    com.pixelcontrols.TileLaunch.open(this, SoundProfileManager.notificationPolicyAccessIntent(), 21);
+                }
+                lastReportedProfile = -1;
+                updateTileState();
+            });
+        });
     }
 
     private void updateTileState() {
+        // while a change is being applied, the in-between states it broadcasts would make the icon flicker
+        if (pendingProfile >= 0) return;
+        showProfile(SoundProfileManager.getActiveProfile(this));
+    }
+
+    private void showProfile(int profile) {
         Tile tile = getQsTile();
         if (tile == null) return;
 
-        int profile = SoundProfileManager.getActiveProfile(this);
         // Avoid redundant Binder transactions if profile and state are identical
         if (tile.getState() == Tile.STATE_ACTIVE && lastReportedProfile == profile) {
             return;

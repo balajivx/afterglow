@@ -7,8 +7,8 @@ android {
         applicationId "com.balaji.watchsports"
         minSdk 30
         targetSdk 34
-        versionCode 18
-        versionName "1.8"
+        versionCode 27
+        versionName "2.7"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

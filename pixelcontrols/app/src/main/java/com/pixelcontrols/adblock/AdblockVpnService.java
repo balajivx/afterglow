@@ -185,6 +185,7 @@ public class AdblockVpnService extends VpnService {
 
         ParcelFileDescriptor previous = tun;
         engine = e;
+        watchNetwork();
         tun = pfd;
         tunFd = pfd.getFileDescriptor();
         final FileDescriptor fd = tunFd;
@@ -232,6 +233,40 @@ public class AdblockVpnService extends VpnService {
     }
 
     // ------------------------------------------------------------------ upstream DNS
+    /** Wi-Fi <-> mobile: use the new network's DNS at once (not after 15 s or a 4.5 s timeout). */
+    private android.net.ConnectivityManager.NetworkCallback netWatch;
+
+    private void watchNetwork() {
+        if (netWatch != null) return;
+        netWatch = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) { networkChanged(n); }
+            @Override public void onLinkPropertiesChanged(Network n, LinkProperties lp) { networkChanged(n); }
+            @Override public void onLost(Network n) { networkChanged(null); }
+        };
+        try {
+            // We're excluded from our own VPN, so our default network is the real one (Wi-Fi or mobile).
+            getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(netWatch);
+        } catch (RuntimeException e) {
+            netWatch = null;
+        }
+    }
+
+    private void networkChanged(Network n) {
+        Network was = upstreamNet;
+        if (n != null && n.equals(was) && upstreamAt != 0) {   // same network, maybe new DNS servers: re-read only
+            upstreamAt = 0;
+            return;
+        }
+        upstreamAt = 0;
+        if (resolver != null) resolver.reset();
+    }
+
+    private void unwatchNetwork() {
+        if (netWatch == null) return;
+        try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netWatch); } catch (RuntimeException ignored) { }
+        netWatch = null;
+    }
+
     private byte[] resolveUpstream(byte[] query) throws IOException {
         List<InetSocketAddress> servers = new ArrayList<>();
         for (InetAddress a : upstreamServers()) servers.add(new InetSocketAddress(a, 53));
@@ -407,6 +442,7 @@ public class AdblockVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        unwatchNetwork();
         if (running || tun != null) shutdown();
         pool.shutdownNow();
         if (instance == this) instance = null;
@@ -442,8 +478,7 @@ public class AdblockVpnService extends VpnService {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-                        PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(MainActivity.openSection(this, MainActivity.ADBLOCK))
                 .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause 10 min",
                         AdblockActionReceiver.pending(this, paused ? AdblockActionReceiver.RESUME : AdblockActionReceiver.PAUSE)).build())
                 .addAction(new Notification.Action.Builder(null, "Turn off",

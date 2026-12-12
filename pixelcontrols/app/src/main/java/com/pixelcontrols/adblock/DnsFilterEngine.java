@@ -63,6 +63,9 @@ public final class DnsFilterEngine {
     public final AtomicLong heldBack = new AtomicLong();
     public volatile Gate gate;
     public volatile boolean cacheEnabled = true;
+    /** Answered at once from a just-expired copy while a fresh one was fetched in the background. */
+    public final AtomicLong staleRefreshed = new AtomicLong();
+    private final java.util.Set<String> refreshing = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final DnsCache cache = new DnsCache();
     /** Test hook: shifts the clock used for cache expiry. */
     public volatile long testClockOffsetMs;
@@ -119,6 +122,30 @@ public final class DnsFilterEngine {
             if (hit != null) {
                 cacheHits.incrementAndGet();
                 try { sink.write(DnsPacket.wrapResponse(q, hit, hit.length)); } catch (IOException ignored) { }
+                return true;
+            }
+            // Visited in the last few minutes: answer now from the just-expired copy, refresh in the background
+            // (no wait at all for sites and streams you came back to).
+            byte[] recent = cache.getRecentlyExpired(q, nowMs());
+            if (recent != null) {
+                staleRefreshed.incrementAndGet();
+                try { sink.write(DnsPacket.wrapResponse(q, recent, recent.length)); } catch (IOException ignored) { }
+                final String key = DnsCache.key(q);
+                if (key != null && refreshing.add(key)) {
+                    executor.execute(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                Gate g = gate;
+                                if (g != null && !g.allowUpstream(q)) return;
+                                byte[] resp = upstream.resolve(q.dns);
+                                if (resp != null && resp.length >= 12 && (resp[3] & 0x0F) != 2) cache.put(q, resp, nowMs());
+                            } catch (IOException ignored) {
+                            } finally {
+                                refreshing.remove(key);
+                            }
+                        }
+                    });
+                }
                 return true;
             }
         }

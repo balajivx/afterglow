@@ -243,15 +243,33 @@ public class FeedTest {
     }
 
     @Test
+    public void testFollowedOtherLines() {
+        long now = System.currentTimeMillis();
+        // followed from other scores (v2.2): football with codes and the minute, tennis by surname
+        assertEquals("RMA 2–1 BAR · 67'", line(false, now, "LIVE", "Real Madrid v Barcelona", "2–1  ·  67'  ·  LaLiga", "FTB", "2–1", "0"));
+        assertEquals("RMA 2–1 BAR · FT", line(false, now, "FOOTBALL", "Real Madrid v Barcelona", "2–1  ·  FT  ·  LaLiga", "FTB", "FT", "0"));
+        assertEquals("SIN v ALC · LIVE", line(false, now, "LIVE", "Jannik Sinner v Carlos Alcaraz", "6 4 | 3 6", "TEN", "LIVE", "0"));
+    }
+
+    @Test
     public void testFaceLines() {
         long now = System.currentTimeMillis(), soon = now + 2 * 3600_000L, nextWeek = now + 3 * 24 * 3600_000L,
                 later = now + 20 * 24 * 3600_000L;
         // {label, head, body, shortTitle, shortText, start, day}
         assertEquals("NZ 243/5 · Day 2 in ^1", line(true, now, "STUMPS", "NZ v IND", "NZ 243/5 (82 ov)", "IND", "LIVE", "" + soon, "2"));
-        assertEquals("NZ 312 & 140/4 · IND 98 · Stumps", line(true, now, "STUMPS", "NZ v IND", "NZ 312 & 140/4 (50 ov)  ·  IND 98", "IND", "LIVE", "" + soon, "4"));
+        assertEquals("NZ 140/4 · lead by 354", line(true, now, "STUMPS", "NZ v IND", "NZ 312 & 140/4 (50 ov)  ·  IND 98", "IND", "LIVE", "" + soon, "4"));
         assertEquals("NZ 243/5 · Play in ^1", line(true, now, "STUMPS", "NZ v IND", "NZ 243/5 (82 ov)", "IND", "LIVE", "" + soon)); // saved by v10
-        assertEquals("LIVE · NZ 243/5 · IND 40/3", line(false, now, "LIVE", "NZ v IND", "NZ 243/5 (82 ov)  ·  IND 40/3 (9 ov)", "IND", "40/3", "0", ""));
-        assertEquals("IND 410/8 & 22/1 · NZ 243 & 180", line(false, now, "LIVE", "NZ v IND", "IND 410/8 & 22/1 (6 ov)  ·  NZ 243 & 180", "IND", "22/1", "0", ""));
+        assertEquals("IND 40/3 · trail by 203", line(false, now, "LIVE", "NZ v IND", "NZ 243  ·  IND 40/3 (9 ov)", "IND", "40/3", "0", ""));
+        assertEquals("IND 22/1 · lead by 9", line(false, now, "LIVE", "NZ v IND", "IND 410/8 & 22/1 (6 ov)  ·  NZ 243 & 180", "IND", "22/1", "0", ""));
+        // 2026-11-30: the side batting first and what it needs, so the bar isn't cut off.
+        assertEquals("IND 115/1 · need 303 · Stumps", line(true, now, "STUMPS", "NZ v IND", "NZ 356 & 307/5d  ·  IND 246 & 115/1 (52 ov, target 418)", "IND", "115/1", "" + soon, "5"));
+        assertEquals("IND 115/1 · need 303", line(false, now, "LIVE", "NZ v IND", "NZ 356 & 307/5d  ·  IND 246 & 115/1 (52 ov, target 418)", "IND", "115/1", "0", ""));
+        assertEquals("IND 98/2 · need 7 off 56", line(false, now, "LIVE", "IND v PAK", "IND 98/2 (10.4/20 ov, target 105)  ·  PAK 104", "IND", "98/2", "0", ""));
+        assertEquals("IND 65/2 · 6.4 ov", line(false, now, "LIVE", "IND v PAK", "PAK  ·  IND 65/2 (6.4/20 ov)".replace("PAK  ·  ", ""), "IND", "65/2", "0", ""));
+        assertEquals("IND 182/3 · 31 ov", line(false, now, "LIVE", "IND v SA", "IND 182/3 (31/50 ov)", "IND", "182/3", "0", ""));
+        assertEquals("NZ 307/5d · IND 246", line(false, now, "LIVE", "NZ v IND", "NZ 356 & 307/5d  ·  IND 246", "IND", "246", "0", ""));
+        assertEquals("NZ 307/5 · lead by 417", line(false, now, "LIVE", "NZ v IND", "NZ 356 & 307/5 (70 ov)  ·  IND 246", "IND", "246", "0", ""));
+        assertEquals("IND 120/3 · level", line(false, now, "LIVE", "NZ v IND", "NZ 120  ·  IND 120/3 (40 ov)", "IND", "120/3", "0", ""));
         assertEquals("NEW vs ARS · in ^1", line(true, now, "ARSENAL", "Newcastle United v Arsenal", "Sat 21 Nov 23:00  ·  Premier League", "ARS", "23:00", "" + soon, ""));
         assertEquals("NFO vs ARS · in ^1", line(true, now, "ARSENAL", "Nottingham Forest v Arsenal", "Sat 21 Nov 23:00  ·  Premier League", "ARS", "23:00", "" + soon, ""));
         assertEquals("NEW vs ARS · Sat 23:00", line(false, now, "ARSENAL", "Newcastle United v Arsenal", "Sat 21 Nov 23:00  ·  Premier League", "ARS", "23:00", "" + nextWeek, ""));
@@ -263,6 +281,27 @@ public class FeedTest {
         assertEquals("Abu Dhabi · Quali in ^1", line(true, now, "F1", "Abu Dhabi GP", "Sat 5 Dec 14:00  ·  Qualifying", "F1", "14:00", "" + soon, ""));
         assertEquals("Brazilian · LEC P8 · HAM P9", line(false, now, "F1", "Brazilian GP", "Podium NOR VER HAD  ·  Ferrari LEC P8, HAM P9", "F1", "LEC P8", "0", ""));
         assertEquals("Saudi · LEC P10 · HAM P12", line(false, now, "F1", "Saudi Arabian GP", "Podium VER NOR PIA  ·  Ferrari LEC P10, HAM P12", "F1", "LEC P10", "0", ""));
+    }
+
+    @Test
+    public void testFaceLinePages() {
+        long now = 1_000_000_000_000L;
+        // Live F1 (cut off on 5 Dec 2026): the race and leader, then the Ferraris, taking turns.
+        java.util.List<String> f1 = NextUpComplication.faceLines(new String[]{"LIVE", "Abu Dhabi GP", "FP3  ·  RUS leads  ·  LEC P6 HAM P7", "F1", "LEC P6", "0", "", ""}, false, now);
+        assertEquals(java.util.Arrays.asList("Abu Dhabi · FP3 · RUS leads", "FP3 · LEC P6 · HAM P7"), f1);
+        java.util.List<String> race = NextUpComplication.faceLines(new String[]{"LIVE", "Saudi Arabian GP", "Lap 23  ·  VER leads  ·  LEC P14 HAM P17", "F1", "LEC P14", "0", "", ""}, false, now);
+        assertEquals("Saudi · Lap 23 · VER leads", race.get(0));
+        assertEquals("Lap 23 · LEC P14 · HAM P17", race.get(1));
+        for (String s : f1) assertTrue(s, NextUpComplication.fits(s));
+        for (String s : race) assertTrue(s, NextUpComplication.fits(s));
+        // A line that fits stays one page.
+        assertEquals(1, NextUpComplication.faceLines(new String[]{"F1", "Qatar GP", "Podium ANT RUS PIA  ·  Ferrari HAM P6, LEC P7", "F1", "HAM P6", "0", "", ""}, false, now).size());
+        // Anything else too wide: the first part stays, the rest shared out over pages that fit.
+        java.util.List<String> other = NextUpComplication.faceLines(new String[]{"SPORTS", "Borussia Mönchengladbach v Eintracht Frankfurt", "Sat 5 Dec 20:00  ·  Bundesliga  ·  Matchday 13  ·  Live on TV", "CRK", "20:00", "0", "", ""}, false, now);
+        assertEquals("Borussia Mönchengladbach v Eintracht Frankfurt", other.get(0));
+        for (String s : other.subList(1, other.size())) assertTrue(s, NextUpComplication.fits(s));
+        java.util.List<String> two = NextUpComplication.faceLines(new String[]{"SPORTS", "Borussia Mönchengladbach v Eintracht Frankfurt", "Sat 5 Dec 20:00", "CRK", "20:00", "0", "", ""}, false, now);
+        assertEquals(java.util.Arrays.asList("Borussia Mönchengladbach v Eintracht Frankfurt", "5 Dec 20:00"), two);
     }
 
     private static String line(boolean countdown, long now, String... p) {
@@ -351,6 +390,26 @@ public class FeedTest {
         e = Moments.diff(l, seen);
         assertEquals(1, e.size());
         assertEquals("bad", e.get(0).kind);                  // India lost one: one long buzz
+    }
+
+    @Test
+    public void testMomentsFirstWicketOfNewInnings() {
+        // 28 Nov: NZ batting overnight, India's innings had no count yet; NZ's last wicket and India's first came
+        // in one check. Both must buzz (India's was missed).
+        java.util.Map<String, String> seen = new java.util.HashMap<>();
+        java.util.List<Feed.Item> l = new java.util.ArrayList<>();
+        l.add(cricket(true, false, "NZ 340/9 (110 ov)"));
+        assertTrue(Moments.diff(l, seen).isEmpty());
+        l.set(0, cricket(true, false, "NZ 356  ·  IND 24/1 (8 ov)"));
+        java.util.List<Moments.Event> e = Moments.diff(l, seen);
+        assertEquals(2, e.size());
+        java.util.Set<String> kinds = new java.util.HashSet<>();
+        for (Moments.Event x : e) kinds.add(x.kind);
+        assertTrue(kinds.contains("good") && kinds.contains("bad"));
+        // a match seen for the first time mid-innings: still quiet
+        seen.clear();
+        l.set(0, cricket(true, false, "NZ 356  ·  IND 24/1 (8 ov)"));
+        assertTrue(Moments.diff(l, seen).isEmpty());
     }
 
     @Test
@@ -521,5 +580,116 @@ public class FeedTest {
         assertNotNull(picked);
         assertEquals(Feed.CRICKET, picked.sport);
         assertEquals("NZ v IND", picked.head);
+    }
+
+    // ---- Live mode (v1.9)
+
+    private static String football(String state, String detail, String hs, String as) {
+        return "{\"events\":[{\"id\":\"9\",\"competitions\":[{\"status\":{\"type\":{\"state\":\"" + state
+                + "\",\"shortDetail\":\"" + detail + "\"}},\"competitors\":["
+                + "{\"homeAway\":\"home\",\"score\":\"" + hs + "\",\"team\":{\"abbreviation\":\"ARS\"}},"
+                + "{\"homeAway\":\"away\",\"score\":\"" + as + "\",\"team\":{\"abbreviation\":\"MNC\"}}]}]}]}";
+    }
+
+    @Test
+    public void testArsenalLiveScore() throws Exception {
+        Feed.Item it = new Feed.Item();
+        it.sport = Feed.FOOTBALL; it.live = true; it.time = System.currentTimeMillis();
+        Feed.applyFootballScore(football("in", "67'", "1", "0"), "9", it);
+        assertTrue(it.live);
+        assertEquals("ARS 1–0 MNC  ·  67'", it.body);
+        assertEquals("1-0", it.shortText);
+        Feed.applyFootballScore(football("post", "FT", "2", "1"), "9", it);
+        assertFalse(it.live);
+        assertTrue(it.past);
+        assertEquals("ARS 2–1 MNC", it.head);
+        assertEquals("W 2-1", it.shortText);
+    }
+
+    @Test
+    public void testF1Order() throws Exception {
+        String json = "{\"events\":[{\"competitions\":["
+                + "{\"type\":{\"abbreviation\":\"Qual\"},\"status\":{\"type\":{\"state\":\"post\"}}},"
+                + "{\"type\":{\"abbreviation\":\"Race\"},\"status\":{\"period\":23,\"type\":{\"state\":\"in\"}},\"competitors\":["
+                + "{\"order\":1,\"athlete\":{\"displayName\":\"Max Verstappen\"}},"
+                + "{\"order\":2,\"athlete\":{\"displayName\":\"Charles Leclerc\"}},"
+                + "{\"order\":7,\"athlete\":{\"displayName\":\"Lewis Hamilton\"}}]}]}]}";
+        Feed.Item it = new Feed.Item();
+        it.sport = Feed.F1; it.live = true; it.body = "Race on now";
+        Feed.applyF1Order(json, it);
+        assertEquals("Lap 23  ·  VER leads  ·  LEC P2 HAM P7", it.body);
+        assertEquals("LEC P2", it.shortText);
+    }
+
+    @Test
+    public void testLiveModeDue() {
+        long now = System.currentTimeMillis();
+        Feed.Item ars = new Feed.Item();
+        ars.sport = Feed.FOOTBALL; ars.live = true; ars.time = now - 600_000L;
+        Feed.Item f1 = new Feed.Item();
+        f1.sport = Feed.F1; f1.time = now + 5 * 3600_000L;
+        List<Feed.Item> all = new ArrayList<>();
+        all.add(ars); all.add(f1);
+        assertEquals(java.util.Collections.singleton(Feed.FOOTBALL), LiveMode.due(all, now));
+        assertSame(f1, LiveMode.soonest(all, now));
+    }
+
+    @Test
+    public void testLiveModeNight() {
+        java.time.ZoneId z = java.time.ZoneId.systemDefault();
+        long at23 = java.time.LocalDate.of(2026, 11, 27).atTime(23, 30).atZone(z).toInstant().toEpochMilli();
+        long at6 = java.time.LocalDate.of(2026, 11, 27).atTime(6, 59).atZone(z).toInstant().toEpochMilli();
+        long at7 = java.time.LocalDate.of(2026, 11, 27).atTime(7, 0).atZone(z).toInstant().toEpochMilli();
+        assertTrue(LiveMode.night(at23));
+        assertTrue(LiveMode.night(at6));
+        assertFalse(LiveMode.night(at7));
+    }
+
+    @Test
+    public void testLiveModeStumpsIsNotDue() {
+        long now = System.currentTimeMillis();
+        Feed.Item test = new Feed.Item();
+        test.sport = Feed.CRICKET; test.senior = true; test.live = true;
+        test.time = now - 30 * 3600_000L; test.resume = now + 10 * 3600_000L;   // at stumps, next day in 10 h
+        List<Feed.Item> all = new ArrayList<>();
+        all.add(test);
+        assertTrue(LiveMode.due(all, now).isEmpty());          // no fetching overnight
+        assertSame(test, LiveMode.soonest(all, now));           // waits for the next day's start
+    }
+
+    @Test
+    public void testIplIsAFavourite() throws Exception {
+        String json = "{\"sports\":[{\"leagues\":[{\"id\":\"8048\",\"name\":\"Indian Premier League\",\"events\":[{"
+                + "\"id\":\"77\",\"date\":\"2027-04-10T14:00Z\",\"shortName\":\"CSK v MI\",\"status\":\"in\","
+                + "\"class\":{\"eventType\":\"T20\"},\"competitors\":["
+                + "{\"displayName\":\"Chennai Super Kings\",\"abbreviation\":\"CSK\",\"score\":\"182/6\"},"
+                + "{\"displayName\":\"Mumbai Indians\",\"abbreviation\":\"MI\",\"score\":\"95/3 (11.2/20 ov)\"}]}]}]}]}";
+        List<Feed.Item> out = new ArrayList<>();
+        Feed.parseCricket(json, out);
+        assertEquals(1, out.size());
+        Feed.Item it = out.get(0);
+        assertTrue(it.live);
+        assertTrue(it.senior);
+        assertEquals("IPL", it.tag);
+        assertEquals("IPL", it.shortTitle);
+        assertEquals("CSK v MI", it.head);
+        assertEquals(1, Feed.favourites(out).size());
+        // Not "other scores", and no buzz for each IPL wicket (results only).
+        List<Feed.Item> other = new ArrayList<>();
+        Feed.parseOtherCricket(json, other);
+        assertTrue(other.isEmpty());
+        java.util.Map<String, String> seen = new java.util.HashMap<>();
+        Moments.diff(out, seen);
+        it.body = "CSK 182/6  ·  MI 99/4 (12 ov)";
+        assertTrue(Moments.diff(out, seen).isEmpty());
+    }
+
+    @Test
+    public void testBatteryRate() {
+        long h = 3600_000L;
+        assertEquals(4.0, BatteryGuard.rate(80, 72, 2 * h, 0), 0.001);    // 8% in 2 h
+        assertEquals(0.0, BatteryGuard.rate(80, 80, 2 * h, 0), 0.001);
+        assertEquals(0.0, BatteryGuard.rate(80, 85, 2 * h, 0), 0.001);    // charged up: no drain
+        assertEquals(0.0, BatteryGuard.rate(80, 70, 5 * 60_000L, 0), 0.001); // too short to say
     }
 }

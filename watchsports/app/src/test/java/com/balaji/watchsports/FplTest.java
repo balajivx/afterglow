@@ -25,7 +25,7 @@ public class FplTest {
         long now = 1000_000_000L;
         // 3 days and 14 hours = 3*86400s + 14*3600s = 259200 + 50400 = 309600s
         long deadline = now + (3L * 24 * 3600_000L) + (14L * 3600_000L);
-        assertEquals("3d 14h", Fpl.formatRemaining(deadline, now));
+        assertEquals("3d", Fpl.formatRemaining(deadline, now));
     }
 
     @Test
@@ -33,7 +33,31 @@ public class FplTest {
         long now = 1000_000_000L;
         // 5 hours and 25 minutes
         long deadline = now + (5L * 3600_000L) + (25L * 60_000L);
-        assertEquals("5h 25m", Fpl.formatRemaining(deadline, now));
+        assertEquals("5h", Fpl.formatRemaining(deadline, now));
+    }
+
+    @Test
+    public void testOneUnitThatFits() {
+        long H = 3600_000L, M = 60_000L, D = 24 * H, now = 1000_000_000L;
+        assertEquals("13d", Fpl.formatRemaining(now + 13 * D + 23 * H, now));
+        assertEquals("2d", Fpl.formatRemaining(now + 2 * D, now));
+        assertEquals("47h", Fpl.formatRemaining(now + 2 * D - 1, now));   // under 2 days: hours, never "1d"
+        assertEquals("23h", Fpl.formatRemaining(now + 23 * H + 59 * M, now));
+        assertEquals("1h", Fpl.formatRemaining(now + H, now));
+        assertEquals("59m", Fpl.formatRemaining(now + H - 1, now));
+        assertEquals("1m", Fpl.formatRemaining(now + 5000, now));
+    }
+
+    @Test
+    public void testNextChangeIsWhenTheTextChanges() {
+        long H = 3600_000L, M = 60_000L, D = 24 * H, now = 1000_000_000L;
+        long[] deadlines = {now + 6 * D + 5 * H + 7 * M, now + 2 * D + 30 * M, now + 30 * H + 10, now + 61 * M, now + 30 * M + 999};
+        for (long dl : deadlines) {
+            long t = Fpl.nextChange(dl, now);
+            assertTrue(t > now);
+            assertEquals(Fpl.formatRemaining(dl, now), Fpl.formatRemaining(dl, t - 1));   // same text just before
+            org.junit.Assert.assertNotEquals(Fpl.formatRemaining(dl, now), Fpl.formatRemaining(dl, t));   // new text at t
+        }
     }
 
     @Test

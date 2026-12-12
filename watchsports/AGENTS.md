@@ -92,3 +92,70 @@ follows the soonest. (2) Other scores football: only Premier League, Champions L
 the old all-leagues header feed is gone. `Feed.get` unpacks gzip (those scoreboards send it unasked).
 
 Face line: Arsenal fixtures as 3-letter club codes (`NextUpComplication.teamCodes`: "NEW vs ARS", "ARS vs BVB"), so the kick-off time fits.
+
+v19 (2026-11-26, 1.9; installed 21:24, exact alarm checked on the watch): Live mode (`LiveMode`, Settings switch, off by default) for all
+favourites. On: the sports in play (`LiveMode.due`) fetched every 2 min (exact alarm -> receiver, 30 s wakelock;
+~9 min in doze), widget told to redraw (sets `appAt` so it doesn't re-fetch); waits for the start / through stumps;
+turns itself off when the match or F1 session it saw ends, when nothing is within 24 h, or after 30 min with no
+answer. The app reloads those sports every 2 min while on screen in Live mode. New live data (used whenever a
+match is on, Live mode or not): Arsenal score + minute from ESPN (`arsenalLive`: team 359 schedule -> league
+scoreboard; any competition; FT turns the item into a result), F1 running order + Ferraris from ESPN's f1
+scoreboard (`applyF1Order`; unverified live, ESPN's order during a session not yet seen). Any F1 session (FP,
+quali, sprint: 1 h; race 2 h) now counts as live, not only the race. Tests: testArsenalLiveScore, testF1Order,
+testLiveModeDue.
+
+v20 (2026-11-27, 2.0; built): Live mode is smarter (`LiveMode`): it picks whichever favourite is live, follows it
+(stumps: waits for the next day), and when that match is over switches off with a "Live mode off · match over"
+notification (the result). With no favourite live it waits offline (one wake an hour, cache only; wakes for a
+known start) and sends an hourly reminder ("Live mode on · no favourite live · Next: ...", Turn off button;
+silent 23:00-07:00); after 24 h of nothing live it switches off. The switch's toast says what it will follow.
+The app shows the cached scores at once on open, then always fetches fresh; while on screen it reloads the live
+favourite every minute, Live mode or not. Tests: testLiveModeNight, testLiveModeStumpsIsNotDue.
+RULE (user, 2026-11-27): Live mode is only ever switched ON by the user (Settings switch). Never auto-enable it,
+even when a favourite is playing; automation is for switching it OFF (match over, 24 h idle, Turn off button).
+IPL (2026-11-27, user: "Ind cricket should also include IPL", every match): `Feed.isIpl` (ESPN league id 8048 or
+name "Indian Premier League") in the same cricket header feed; IPL items are favourites (`senior` = favourite,
+`tag` "IPL", shortTitle "IPL"), excluded from Other scores, no per-wicket buzz (result buzz only). App section
+"India & IPL cricket". Untested against live IPL data (ESPN has none out of season): check in late March 2027.
+
+v21 (2026-11-27, 2.1; built, not installed): Battery watchdog (`BatteryGuard`, Settings switch, on by default; user
+chose Wi-Fi checks + fast drain). Non-waking inexact alarm every 15 min (runs only when the watch is awake). Notifies
+once per problem until it clears: Wireless debugging on 30 min ("Turn off" button: needs `pm grant
+com.balaji.watchsports android.permission.WRITE_SECURE_SETTINGS`); Wi-Fi + Bluetooth proxy both up for 30 min while
+not charging (Settings screen holding Wi-Fi); drain > 3 %/h over >= 90 min with screen on < 10% (screen time from
+usage events: `appops set com.balaji.watchsports GET_USAGE_STATS allow`; without it, total rate > 4.5 %/h). Quiet
+23:00-07:00 unless > 6 %/h. Install: grant both after pm install.
+v21 installed 2026-11-27 08:55 (grants done). Also: the widget goes online at most every 12 min (`MIN_GAP`, prefs
+"onlineAt"): on 27 Nov Wear OS asked it every 3-5 min for ~30 min and a live match fetched each time (near-live
+scores with Live mode off). Requests are logged ("nextup request id=..", "nextup online=.. spaced=..").
+
+v2.2 (2026-11-28): follow one match. Every match screen (`DetailActivity`, now also for other-scores cards, which
+show their score line instead of a details page) has a **Live scores ON/OFF** button: ON = `LiveMode.follow(item)`
+(Live mode on for that match only, any sport the app lists), OFF = `unfollow` (Live mode off). The face is
+separate (`Pin`, below). Identity (`LiveMode.key`): India cricket/Arsenal by event id (Arsenal's head turns into
+the score), F1 and other scores by sport/feed/head. `tickFollow` fetches only that match's feed (other scores:
+`Feed.loadOther`, one request: ESPN cricket, tennis, or the one football league via `Item.competition`), every
+2 min while in play; waits for its start; switches off with the result when it's over or gone from the feed, or
+after 24 h not live. Face lines for followed football/tennis: `NextUpComplication.otherLine` ("RMA 2–1 BAR · 67'",
+"SIN v ALC · LIVE"); tennis icon `ic_tennis`. The user's rule still holds: only their tap turns it on.
+Same day, split: **Show on watch face** is its own switch (`Pin`, prefs "pin"), shown for any not-finished match,
+with or without Live scores. Pinned only: the widget fetches that match's feed itself at its usual pace (`Pin.due`:
+on, within 20 min of start, or not found yet; at most every MIN_GAP ~12-15 min; `Pin.fetch` = one sport or
+`Feed.loadOther`); with Live scores on too, Live mode's 2-min fetches set `appAt` and the widget stays offline.
+`Pin.current` unpins 2 h after the result, when the feed drops it after it was seen, or after 7 days unseen. Cards
+in the app say "· FOLLOWING" / "· ON FACE".
+v2.3 (2026-11-30): live cricket on the face (`cricketLine`): the side batting now comes first with only its current
+innings, then one fact: "need 45 off 30" (limited-overs chase), "need 303" (Test chase), "lead by 417" / "trail by 236"
+(Test), "31 ov" (first innings), else each side's latest innings at a break. Stumps adds "Day N in 16h" or "Stumps" only
+if it fits: `fits()` measures with Barlow SemiBold 23 px widths (the face's font) against the 248 px bar. No "LIVE ·"
+prefix any more (the rail shows live). The app's own cards are unchanged.
+
+v2.7 (2026-12-05, installed + seen on the watch): a face line too wide for the bar shows as two halves taking turns
+every 8 s (`NextUpComplication.faceLines`; live F1 "Abu Dhabi · FP3 · RUS leads" ⇄ "FP3 · LEC P6 · HAM P7", race
+"Lap 23" for the session; others keep the first part on each half while it leaves room). Live F1 had gone through
+`cricketLine` (no race name, cut off). HOW: this face runtime IGNORES complication timelines (it held all entries and
+stayed on the first: seen 5 Dec, so the v1.8 15-s match alternation never showed either). Long text now carries the
+first half in TEXT and the second in TITLE (+ its sport icon as SMALL_IMAGE); the face (watchface make_face_cf.py,
+slot 2) draws TEXT/MONOCHROMATIC_IMAGE when [SECOND] % 16 < 8, else TITLE/SMALL_IMAGE. One line only: the title
+repeats it. A split line takes the slot first; else two matches share it (a different pair each answer when 3+).
+Short text keeps the timeline (other faces). Test: testFaceLinePages. Face backup: backups/watchface-v26-2026-12-05.

@@ -8,7 +8,7 @@ android {
         applicationId "com.balaji.watchface.gunnersscuderia"
         minSdk 33
         targetSdk 33
-        versionCode 26
+        versionCode 27
         versionName "1.0"
     }
 }

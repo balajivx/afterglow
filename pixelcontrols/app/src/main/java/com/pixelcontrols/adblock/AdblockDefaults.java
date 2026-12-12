@@ -35,8 +35,20 @@ public final class AdblockDefaults {
             "com.sbi.lotusintouch",                   // YONO SBI
             "com.csam.icici.bank.imobile",            // ICICI iMobile
             "com.snapwork.hdfc",                      // HDFC Bank
-            "com.axis.mobile"                         // Axis Mobile
+            "com.axis.mobile",                        // Axis Mobile
+            "com.dreamplug.androidapp",               // CRED
+            "money.super.payments"                    // super.money
     ));
+
+    /**
+     * Added to EXCLUDED_APPS after the first release: merged once into an existing list (installed ones only),
+     * so phones that already seeded theirs get them too. Bump [EXCLUDED_ADDED_VERSION] when adding more.
+     */
+    public static final List<String> EXCLUDED_ADDED = Collections.unmodifiableList(Arrays.asList(
+            "com.dreamplug.androidapp",               // CRED (2026-11-29)
+            "money.super.payments"                    // super.money (2026-11-29)
+    ));
+    public static final int EXCLUDED_ADDED_VERSION = 1;
 
     /**
      * Per-app ad server packs, active with "Maximum OTT ad blocking". Curated from domains that

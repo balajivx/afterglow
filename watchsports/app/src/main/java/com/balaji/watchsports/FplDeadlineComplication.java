@@ -17,7 +17,7 @@ import java.util.concurrent.Executors;
 
 /**
  * FPL Deadline Complication: displays time remaining until the next Fantasy Premier League deadline
- * in days and hours (e.g., "10d 1h", "4h 30m").
+ * in one unit that fits the face: "6d", "35h", "45m".
  *
  * Cache Strategy:
  * Because FPL deadlines change only once a week, the deadline timestamp is cached in SharedPreferences.
@@ -81,6 +81,7 @@ public class FplDeadlineComplication extends ComplicationDataSourceService {
             float progressVal = deadlineMs > 0 ? Fpl.progress(deadlineMs, now) : 0f;
             String titleStr = gwId > 0 ? "GW" + gwId : "FPL";
 
+            scheduleRefresh(this, deadlineMs > 0 ? Fpl.nextChange(deadlineMs, now) : -1);
             try {
                 listener.onComplicationData(data(type, remainingStr, titleStr, progressVal));
             } catch (Exception ignored) {
@@ -88,9 +89,32 @@ public class FplDeadlineComplication extends ComplicationDataSourceService {
         });
     }
 
+    /**
+     * Refresh the face exactly when the number changes (next day / hour / minute). A non-waking alarm: it never wakes
+     * the watch, it runs when the watch is awake anyway (screen on), so no battery cost.
+     */
+    static void scheduleRefresh(android.content.Context c, long at) {
+        android.app.AlarmManager am = c.getSystemService(android.app.AlarmManager.class);
+        PendingIntent pi = PendingIntent.getBroadcast(c, 0, new Intent(c, Refresh.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        if (am == null) return;
+        if (at <= 0) { am.cancel(pi); return; }
+        // Exact (on time for the last-hour minutes) but still RTC, i.e. never wakes the watch.
+        if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExact(android.app.AlarmManager.RTC, at, pi);
+        else am.set(android.app.AlarmManager.RTC, at, pi);
+    }
+
+    /** The alarm: ask the face for a new reading. */
+    public static class Refresh extends android.content.BroadcastReceiver {
+        @Override public void onReceive(android.content.Context c, Intent i) {
+            androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+                    .create(c, new android.content.ComponentName(c, FplDeadlineComplication.class)).requestUpdateAll();
+        }
+    }
+
     @Override
     public ComplicationData getPreviewData(ComplicationType type) {
-        return data(type, "10d 1h", "GW11", 75f);
+        return data(type, "6d", "GW11", 75f);
     }
 
     private ComplicationData data(ComplicationType type, String remaining, String title, float progress) {

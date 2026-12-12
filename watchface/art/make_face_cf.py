@@ -207,10 +207,11 @@ def caption_plate():
 
 
 def caption_slot():
-    def ico(t):
+    def ico(t, res="[COMPLICATION.MONOCHROMATIC_IMAGE]"):
         return f'''<PartImage x="6" y="7" width="22" height="22" tintColor="{argb(t["on_accent"])}">
-    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+    <Image resource="{res}" />
 </PartImage>'''
+    ico2 = lambda t: ico(t, "[COMPLICATION.SMALL_IMAGE]")   # the odd minute's sport (watch-sports sends it)
     text = lambda tpl: f'''<PartText x="52" y="0" width="{BX1 - BX0 - 56}" height="{BY1 - BY0}">
             <Text align="START" ellipsis="TRUE"><Font family="{SEMI}" size="23" color="{WHITE}"><Template>{tpl}</Template></Font></Text>
         </PartText>'''
@@ -224,8 +225,22 @@ def caption_slot():
         secondaryProviderType="SHORT_TEXT" />
     <BoundingBox x="0" y="0" width="{BX1 - BX0 + 8}" height="{BY1 - BY0}" />
     <Complication type="LONG_TEXT">
-{ind(by_theme(ico, "ic"), 8)}
-        {text('%s<Parameter expression="[COMPLICATION.TEXT]" />')}
+        <!-- 2026-12-05: a line too long for the bar shows as two halves taking turns every 8 s (the user's
+             ask; this runtime ignores complication timelines): the text, then the title. watch-sports puts the
+             second half in the title, or repeats the line when it fits. Ticks once a second, screen on only. -->
+        <Condition>
+            <Expressions>
+                <Expression name="oddMin"><![CDATA[[SECOND] % 16 >= 8]]></Expression>
+            </Expressions>
+            <Compare expression="oddMin">
+{ind(by_theme(ico2, "ic2"), 16)}
+                {text('%s<Parameter expression="[COMPLICATION.TITLE]" />')}
+            </Compare>
+            <Default>
+{ind(by_theme(ico, "ic"), 16)}
+                {text('%s<Parameter expression="[COMPLICATION.TEXT]" />')}
+            </Default>
+        </Condition>
     </Complication>
     <Complication type="SHORT_TEXT">
         {text('%s %s<Parameter expression="[COMPLICATION.TITLE]" /><Parameter expression="[COMPLICATION.TEXT]" />')}

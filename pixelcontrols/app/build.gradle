@@ -13,8 +13,8 @@ android {
         // the Android Auto wired/wireless switch works with no helper. Checked on the Pixel 9a, Android 17, whose
         // oldest accepted target is 28.
         targetSdk 28
-        versionCode 9
-        versionName "2.7"
+        versionCode 33
+        versionName "2.31"
     }
 
     buildTypes {
@@ -32,9 +32,27 @@ android {
         noCompress 'txt'
     }
 
+    packaging {
+        jniLibs {
+            // Our own 16 KB-aligned libspake2.so (native/build_spake2.sh, in app/src/main/jniLibs) wins over the
+            // prebuilt one inside spake2-android 2.2.1, which Android 17 flags as not 16 KB-compatible.
+            pickFirsts += ['**/libspake2.so']
+        }
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false
     }
 }
 
+
+dependencies {
+    // Bank mode: pairs with and connects to this phone's Wireless debugging for a few seconds per tap.
+    implementation 'com.github.MuntashirAkon:libadb-android:3.1.1'
+    implementation 'com.github.MuntashirAkon:sun-security-android:1.1'
+    implementation 'org.conscrypt:conscrypt-android:2.10.0'
+    // Bank mode with no Wi-Fi: runs the same shell commands through Shizuku when it's running. Apache-2.0.
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+}

@@ -62,10 +62,15 @@ final class Moments {
         for (Feed.Item i : all) {
             if (i.sport == Feed.CRICKET && i.senior && i.ref != null) {
                 if (i.live || !i.past) seen.put("live|" + i.ref, "1");
-                if (i.live) {
+                if (i.live && !"IPL".equals(i.tag)) {   // IPL: the result only, no buzz for every wicket
+                    java.util.Set<String> counted = counted(seen, i.ref);   // before this look adds any
                     for (Map.Entry<String, Integer> e : wickets(i.body).entrySet()) {
                         String k = "w|" + i.ref + "|" + e.getKey();
                         String before = seen.put(k, String.valueOf(e.getValue()));
+                        // A side that starts batting mid-match has no count yet: if the match was already being
+                        // watched (the other side has one), it starts from 0 (28 Nov: India's first wicket at 24/1
+                        // had no buzz). A match seen for the first time stays quiet (no burst of old wickets).
+                        if (before == null && !counted.isEmpty()) before = "0";
                         if (before == null || e.getValue() <= Integer.parseInt(before)) continue;
                         String line = i.body.replaceAll("\\s*\\([^)]*\\)", "").replace("  ·  ", " · ");
                         if (e.getKey().equals("IND")) out.add(new Event("bad", "India lose a wicket", line));
@@ -86,6 +91,14 @@ final class Moments {
                 }
             }
         }
+        return out;
+    }
+
+    /** The sides of this match that already have a wicket count (empty: never watched before). */
+    private static java.util.Set<String> counted(Map<String, String> seen, String ref) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        String prefix = "w|" + ref + "|";
+        for (String k : seen.keySet()) if (k.startsWith(prefix)) out.add(k);
         return out;
     }
 

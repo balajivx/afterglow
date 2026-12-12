@@ -87,7 +87,7 @@ public class AdaptiveBrightnessTileService extends TileService {
         boolean wasAdaptive = AdaptiveBrightnessManager.isAdaptive(this);
         boolean changed = wasAdaptive
                 ? AdaptiveBrightnessManager.restoreManualPreset(this)
-                : AdaptiveBrightnessManager.setAdaptive(this, true);
+                : AdaptiveBrightnessManager.setAdaptiveAtLevel(this);
         if (!changed) {
             Toast.makeText(this, "Could not change brightness mode", Toast.LENGTH_LONG).show();
         }

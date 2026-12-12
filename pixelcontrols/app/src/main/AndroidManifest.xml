@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Auto brightness guard: clear what Android learned from the slider (granted over adb by install.sh) -->
+    <uses-permission android:name="android.permission.CONFIGURE_DISPLAY_BRIGHTNESS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -38,6 +43,7 @@
         </intent>
     </queries>
 
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -168,6 +174,51 @@
             </intent-filter>
         </service>
 
+
+        <service android:name=".bank.BankModeService" android:exported="false" />
+        <receiver android:name=".bank.WifiWait" android:exported="false" />
+        <!-- Shizuku sends its connection here (Bank mode without Wi-Fi); this meta-data puts Pixel Controls in Shizuku's app list -->
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <receiver android:name=".bank.PairReceiver" android:exported="false">
+            <intent-filter><action android:name="com.pixelcontrols.bank.PAIR" /></intent-filter>
+        </receiver>
+
+        <!-- Bank mode tile (was Aadhaar mode): developer options, debugging, accessibility services off for Aadhaar / bank apps; back after -->
+        <service
+            android:name=".devoptions.DevOptionsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dev_options"
+            android:label="Developer options"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <!-- launcher shortcut. Long-press on the tile goes to MainActivity (the app's one QS_TILE_PREFERENCES
+             screen: Android picks it over a second one), which hands Developer options tiles to DevOptions.open. -->
+        <activity android:name=".devoptions.DevOptionsActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"
+            android:taskAffinity="" android:launchMode="singleTask" />
+
+        <service
+            android:name=".devmode.DevModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_police"
+            android:label="Bank mode"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Phone Adaptive Brightness tile (Auto vs Manual M preset) -->
         <service
             android:name=".brightness.AdaptiveBrightnessTileService"
@@ -213,6 +264,12 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".battery.BatteryWatchReceiver" android:exported="false" />
 
+        <!-- Auto brightness follows only the level set in Pixel Controls (slider moves in Auto aren't kept) -->
+        <service
+            android:name=".brightness.AutoBrightnessGuard"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Android Auto: a car's Bluetooth connecting / going (works right after a restart, nothing running) -->
         <receiver android:name=".auto.CarReceiver" android:exported="true">
             <intent-filter>
@@ -221,6 +278,12 @@
             </intent-filter>
         </receiver>
         <service android:name=".auto.CarService" android:exported="false" />
+        <activity android:name=".adblock.BypassAppsActivity" android:exported="false" android:label="Bypass apps"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".sound.SoundLevelsActivity" android:exported="false" android:label="Sound levels"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+        <activity android:name=".auto.CarPortsActivity" android:exported="false" android:label="Car ports"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
         <receiver android:name=".auto.CarPortReceiver" android:exported="false" />
         <!-- tests from a computer only (adb shell holds DUMP; apps can't) -->
         <receiver

@@ -32,4 +32,15 @@
             android:targetClass="com.pixelcontrols.MainActivity"
             android:targetPackage="com.pixelcontrols" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_dev_options"
+        android:shortcutId="dev_options"
+        android:shortcutShortLabel="@string/shortcut_dev_options"
+        android:shortcutLongLabel="@string/shortcut_dev_options">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.pixelcontrols.devoptions.DevOptionsActivity"
+            android:targetPackage="com.pixelcontrols" />
+    </shortcut>
 </shortcuts>

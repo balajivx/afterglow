@@ -36,7 +36,8 @@ public final class Adblock {
     private static final String PREFS = "adblock";
     private static final String K_ENABLED = "enabled", K_MODE = "mode", K_VIDEO = "video_compat",
             K_EXCLUDED = "excluded", K_ALLOW = "allowlist", K_LIST_UPDATED = "list_updated",
-            K_EXCLUDED_INIT = "excluded_init", K_BLOCK = "user_blocklist", K_PACKS_OFF = "packs_off";
+            K_EXCLUDED_INIT = "excluded_init", K_BLOCK = "user_blocklist", K_PACKS_OFF = "packs_off",
+            K_EXCLUDED_ADDED = "excluded_added";
     private static final String LIST_FILE = "blocklist.txt";
 
     private Adblock() {}
@@ -139,7 +140,16 @@ public final class Adblock {
             for (String pkg : AdblockDefaults.EXCLUDED_APPS) {
                 try { pm.getApplicationInfo(pkg, 0); seed.add(pkg); } catch (PackageManager.NameNotFoundException ignored) { }
             }
-            p.edit().putStringSet(K_EXCLUDED, seed).putBoolean(K_EXCLUDED_INIT, true).apply();
+            p.edit().putStringSet(K_EXCLUDED, seed).putBoolean(K_EXCLUDED_INIT, true)
+                    .putInt(K_EXCLUDED_ADDED, AdblockDefaults.EXCLUDED_ADDED_VERSION).apply();
+        } else if (p.getInt(K_EXCLUDED_ADDED, 0) < AdblockDefaults.EXCLUDED_ADDED_VERSION) {
+            // Apps added to the defaults later: merge the installed ones once (removing one afterwards sticks).
+            Set<String> set = new HashSet<>(p.getStringSet(K_EXCLUDED, Collections.<String>emptySet()));
+            PackageManager pm = c.getPackageManager();
+            for (String pkg : AdblockDefaults.EXCLUDED_ADDED) {
+                try { pm.getApplicationInfo(pkg, 0); set.add(pkg); } catch (PackageManager.NameNotFoundException ignored) { }
+            }
+            p.edit().putStringSet(K_EXCLUDED, set).putInt(K_EXCLUDED_ADDED, AdblockDefaults.EXCLUDED_ADDED_VERSION).apply();
         }
         return new HashSet<>(p.getStringSet(K_EXCLUDED, Collections.<String>emptySet()));
     }
@@ -160,6 +170,25 @@ public final class Adblock {
     public static boolean isPaused() {
         AdblockVpnService s = AdblockVpnService.instance;
         return s != null && s.isPaused();
+    }
+
+    /**
+     * Another app's VPN is on, or another app is Android's Always-on VPN (e.g. FreeVPN). Android runs one VPN at a
+     * time, so automatic starts (Low signal, phone restart) leave it alone; only a tap on the Adblock tile takes over.
+     */
+    public static boolean otherVpnInUse(Context c) {
+        if (AdblockVpnService.isRunning()) return false;
+        try {
+            String always = android.provider.Settings.Secure.getString(c.getContentResolver(), "always_on_vpn_app");
+            if (always != null && !always.isEmpty() && !always.equals(c.getPackageName())) return true;
+        } catch (RuntimeException ignored) { }
+        android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
+        if (cm == null) return false;
+        for (android.net.Network n : cm.getAllNetworks()) {
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return true;
+        }
+        return false;
     }
 
     /** Non-null when Android must show the one-time VPN consent dialog first. */

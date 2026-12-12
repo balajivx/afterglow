@@ -84,6 +84,19 @@ public final class DnsCache {
         return r;
     }
 
+    /** Answers expired at most this long ago are served at once while a fresh one is fetched (stale-while-revalidate). */
+    static final long RECENT_STALE_MS = 10 * 60_000;
+
+    /** An answer that expired within the last 10 minutes (short TTL), else null. Fresh answers: use get(). */
+    public byte[] getRecentlyExpired(DnsPacket.Query q, long nowMs) {
+        String k = key(q);
+        if (k == null) return null;
+        CacheEntry e;
+        synchronized (map) { e = map.get(k); }
+        if (e == null || nowMs < e.expiresAt || nowMs - e.expiresAt > RECENT_STALE_MS) return null;
+        return get(q, nowMs, true);
+    }
+
     public int size() { synchronized (map) { return map.size(); } }
 
     public void clear() { synchronized (map) { map.clear(); } }

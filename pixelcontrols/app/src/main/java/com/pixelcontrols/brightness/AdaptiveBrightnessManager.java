@@ -119,6 +119,13 @@ public final class AdaptiveBrightnessManager {
         }
     }
 
+    /** Auto on, at the user's own Auto level (from Pixel Controls), with anything Android learned cleared. */
+    public static boolean setAdaptiveAtLevel(Context context) {
+        boolean ok = setAdaptive(context, true);
+        if (ok) AutoBrightnessGuard.enforce(context, true);
+        return ok;
+    }
+
     public static int getCurrentBrightnessLevel(Context context) {
         try {
             int level = Settings.System.getInt(context.getContentResolver(),

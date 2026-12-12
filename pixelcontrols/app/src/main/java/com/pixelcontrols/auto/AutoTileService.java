@@ -36,7 +36,15 @@ public class AutoTileService extends TileService {
         Car.log(this, "tile tapped · " + Car.state(this));
         if (Car.wifiOffByUs(this)) Car.goWireless(this, true);
         else if (!Car.plugged(this)) toast("Plug the cable into the car's Android Auto port first");
-        else if (Car.port(this) == Car.Port.CHARGING) toast("This is the charging port: use the car's Android Auto port for wired");
+        else if (!Car.inCar(this)) toast("Not in a car: Wi-Fi left alone (connect to the car's Bluetooth first)");
+        else if (Car.port(this) == Car.Port.CHARGING) {
+            if (Car.currentEntry(this) != null) {   // saved as charging: maybe a wrong tap; the page fixes it in one tap
+                toast("This port is saved as charging only. Change it in Car ports if that's wrong");
+                com.pixelcontrols.TileLaunch.open(this, new android.content.Intent(this, CarPortsActivity.class), 33);
+                return;
+            }
+            toast("This port has no data connection: use the car's Android Auto port for wired");
+        }
         else if (!Car.wifiOn(this)) toast("Wi-Fi is already off: unplug and plug the cable back in for wired");
         else if (!Car.goWired(this)) toast("Android didn't let Pixel Controls turn Wi-Fi off");
         show();

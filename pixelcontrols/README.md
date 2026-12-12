@@ -1,4 +1,22 @@
-# PixelControls 2.7
+# PixelControls 2.15
+
+**2.15:** Fast charge removed. Measured on a 25 W PD/PPS charger it made no difference (7.7 W on vs 7.5 W off): the
+Pixel limits charging by its own temperature (from 34 °C, halved at 38 °C), which no app setting changes.
+
+**2.9:** Car ports page (Android Auto > Car ports): every saved car USB port per car, with a switch between Android
+Auto and charging only, Rename, Forget; "Saved as ... · Undo" after answering the port question; Wired now on a port
+saved as charging offers to fix it. New **Fast charge** tile and card: tap Off -> Balanced -> Maximum; pauses Adaptive
+Charging, sync and scanning (Maximum also dims the screen and turns off the always-on display); live watts, time to
+80% and temperature with weak-charger / warm-phone advice; stops itself when unplugged or at 80% and puts every setting
+back. Android 17 hides Adaptive Charging's state from apps (write-only), so the card asks what it normally is.
+
+**2.8:** new look (follows light/dark theme; each feature is a card with a live status line, closed until you open
+it, remembered; long explanations under "How it works"). Bank mode: the one-time setup switches Wireless debugging
+back off as soon as pairing works (developer options stay on: Android reports them as off to apps, so their earlier
+state can't be known), on Cancel, or after 10 minutes; an
+expired pairing (Android forgets it after 7 days unused) asks for setup again instead of failing; a failed
+connection or a stopped "on" never leaves debugging switched on; a stale list of accessibility services is never
+restored.
 
 Adblock (system-wide, with Quick Settings tile) + Pro Enhance for photos + your existing
 Low Signal / DSLR daemon controls.
@@ -108,7 +126,7 @@ leave it. About once an hour on battery (never while charging) the last 2 hours 
 or more in the background (a background service while none of its screens showed) or used 50 MB or more of data
 there is reported: "X is busy in the background · running 42 min, 12 MB of data (last 2 h)". **Stop / restrict**
 opens its app page (Force stop, Battery → Restricted); **It's fine** exempts it. **Exempt apps** in the app: tick the
-apps never to track (work apps; Lookout for Work is ticked from the start).
+apps never to track (work apps and the like).
 At most 3 a day, one per app a day; core system apps aren't reported. The app's Battery watch section shows the
 busiest apps and has an on/off switch and Check now.
 Android doesn't let apps read other apps' battery use (checked on Android 17: the API is hidden even with

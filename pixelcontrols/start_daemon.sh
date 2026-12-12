@@ -45,7 +45,12 @@ while read -r line; do
                     echo enabled > "$DS_BACKUP"; else echo disabled > "$DS_BACKUP"; fi
             fi
             cmd netpolicy set restrict-background true </dev/null >/dev/null 2>&1
-            cmd phone set-allowed-network-types-for-users -s 0 01111111111111111111 </dev/null >/dev/null 2>&1
+            # "BOOST_ON keep5g": the app saw a strong 5G signal, where 4G would only be slower; leave 5G alone.
+            if [ "$1" = keep5g ]; then
+                cmd phone set-allowed-network-types-for-users -s 0 11111111111111111111 </dev/null >/dev/null 2>&1
+            else
+                cmd phone set-allowed-network-types-for-users -s 0 01111111111111111111 </dev/null >/dev/null 2>&1
+            fi
             echo "OK:BOOST_ON"
             ;;
         OFF)

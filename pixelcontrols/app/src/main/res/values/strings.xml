@@ -12,4 +12,5 @@
     <string name="shortcut_enhance">DSLR photo</string>
     <string name="shortcut_android_auto_long">Open Android Auto controls</string>
     <string name="vpn_session">Pixel Controls Adblock</string>
+    <string name="shortcut_dev_options">Developer options</string>
 </resources>

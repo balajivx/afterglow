@@ -62,6 +62,7 @@ public class NetTest {
         final DatagramSocket s; final Mode mode; final AtomicInteger received = new AtomicInteger();
         final Set<Integer> seenIds = ConcurrentHashMap.newKeySet();
         final Random rnd; final double loss;
+        volatile boolean mute;   // goes silent mid-test
         FakeServer(Mode m) throws Exception { this(m, 0, 1); }
         FakeServer(Mode m, double loss, long seed) throws Exception {
             s = new DatagramSocket(0, InetAddress.getLoopbackAddress()); mode = m; this.loss = loss; rnd = new Random(seed);
@@ -76,7 +77,7 @@ public class NetTest {
                     received.incrementAndGet();
                     byte[] q = Arrays.copyOf(buf, p.getLength());
                     int id = ((q[0] & 255) << 8) | (q[1] & 255);
-                    if (mode == Mode.DROP) continue;
+                    if (mode == Mode.DROP || mute) continue;
                     if (mode == Mode.LOSE_FIRST && seenIds.add(id)) continue;
                     if (mode == Mode.LOSSY && rnd.nextDouble() < loss) continue;          // request lost
                     if (mode == Mode.SLOW) Thread.sleep(2000);
@@ -193,6 +194,31 @@ public class NetTest {
         dt = System.currentTimeMillis() - t0;
         check(threw && dt >= 4400 && dt < 5200, "everything silent: gives up at 4.5 s (" + dt + " ms), then serve-stale takes over");
 
+        // ================================================================ adaptive: fastest first, quick backup
+        System.out.println("== Adaptive resolver (learns which server is fast)");
+        HedgedResolver ar = resolver();
+        FakeServer home = new FakeServer(Mode.OK), backup = new FakeServer(Mode.OK), dead = new FakeServer(Mode.DROP);
+        ar.resolve(query("g.example", 1, 201), Arrays.asList(home.addr(), backup.addr()));
+        check(ar.rttOf(home.addr()) >= 0, "reply time of the network's DNS learnt");
+        home.mute = true;                                          // home DNS suddenly stops answering
+        t0 = System.currentTimeMillis();
+        ar.resolve(query("h.example", 1, 202), Arrays.asList(home.addr(), backup.addr()));
+        dt = System.currentTimeMillis() - t0;
+        System.out.println("   known-fast DNS goes silent: backup answered in " + dt + " ms (was 600+)");
+        check(dt < 300, "known-fast server silent: backup asked after ~100 ms, not 600 (" + dt + " ms)");
+        t0 = System.currentTimeMillis();
+        ar.resolve(query("i.example", 1, 203), Arrays.asList(home.addr(), backup.addr()));
+        dt = System.currentTimeMillis() - t0;
+        check(dt < 60, "the silent server is asked last now: next lookup instant (" + dt + " ms)");
+        HedgedResolver ar2 = resolver();
+        ar2.resolve(query("j.example", 1, 204), Arrays.asList(dead.addr(), backup.addr()));   // 600 ms, dead learnt
+        t0 = System.currentTimeMillis();
+        ar2.resolve(query("k.example", 1, 205), Arrays.asList(dead.addr(), backup.addr()));
+        dt = System.currentTimeMillis() - t0;
+        check(dt < 60, "a DNS that never answers stops costing 600 ms per lookup (" + dt + " ms)");
+        ar2.reset();
+        check(ar2.order(Arrays.asList(dead.addr(), backup.addr())).get(0).equals(dead.addr()), "network changed: learnt order forgotten");
+
         // ================================================================ head to head: 30% loss
         System.out.println("== Head to head on a 30%-loss link (each direction), 60 lookups");
         for (String setup : new String[]{"one lossy server", "lossy carrier DNS + lossy backup"}) {
@@ -233,7 +259,13 @@ public class NetTest {
         for (int i = 0; i < 5; i++) { byte[] dq = query("api.hotstar.com", 1, 500 + i); e.handlePacket(ipPacket(dq, 41000 + i), 28 + dq.length); }
         check(upstreamCalls.get() == 1 && e.cacheHits.get() == 4 && out.size() == 5, "5 lookups, 1 network trip, 4 instant (" + upstreamCalls.get() + " trips)");
         networkDown[0] = true;
-        e.testClockOffsetMs = 120_000;                             // answer expired, network now failing
+        e.testClockOffsetMs = 120_000;                             // expired a minute ago, network now failing
+        byte[] dqr = query("api.hotstar.com", 1, 599);
+        int calls = upstreamCalls.get(), n0 = out.size();
+        e.handlePacket(ipPacket(dqr, 41099), 28 + dqr.length);
+        check(out.size() == n0 + 1 && e.staleRefreshed.get() == 1 && upstreamCalls.get() == calls + 1,
+                "visited a minute ago: answered at once from the cache, refreshed in the background");
+        e.testClockOffsetMs = 20 * 60_000;                         // expired 19 min ago: past instant reuse
         byte[] dq = query("api.hotstar.com", 1, 600);
         e.handlePacket(ipPacket(dq, 41100), 28 + dq.length);
         byte[] last = out.get(out.size() - 1);

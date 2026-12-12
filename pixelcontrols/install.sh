@@ -60,6 +60,7 @@ fi
 echo "3. Permissions..."
 A shell cmd appops set --user 0 com.pixelcontrols WRITE_SETTINGS allow || true
 A shell pm grant com.pixelcontrols android.permission.WRITE_SECURE_SETTINGS || true
+A shell pm grant com.pixelcontrols android.permission.CONFIGURE_DISPLAY_BRIGHTNESS 2>/dev/null || true   # Auto brightness guard
 A shell pm grant com.pixelcontrols android.permission.READ_EXTERNAL_STORAGE 2>/dev/null || true
 A shell pm grant com.pixelcontrols android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null || true
 A shell cmd deviceidle whitelist +com.pixelcontrols >/dev/null || true

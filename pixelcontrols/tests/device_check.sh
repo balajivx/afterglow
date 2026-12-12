@@ -36,7 +36,8 @@ fi
 [ "$UNLOCKED" = 1 ] || echo ">> still locked: tile and focus checks will be skipped"
 
 echo "== app"
-ok "$(sh_ dumpsys package com.pixelcontrols | grep -m1 versionName | sed 's/.*=//')" "2.7" "Pixel Controls 2.7 installed"
+WANT=$(sed -n 's/.*versionName "\(.*\)".*/\1/p' "$(dirname "$0")/../app/build.gradle")
+ok "$(sh_ dumpsys package com.pixelcontrols | grep -m1 versionName | sed 's/.*=//')" "$WANT" "Pixel Controls $WANT installed (matches the build)"
 ok "$(sh_ dumpsys package com.pixelcontrols | grep -m1 -o 'targetSdk=[0-9]*')" "targetSdk=28" "targets Android 9 (Wi-Fi switching allowed)"
 ok "$(sh_ pm list packages com.balaji.aaswitch | grep -c aaswitch)" "0" "AA Switch retired"
 ok "$(sh_ dumpsys package com.pixelcontrols | grep -c 'WRITE_SECURE_SETTINGS: granted=true')" "1" "WRITE_SECURE_SETTINGS granted (no daemon needed for settings)"
@@ -116,12 +117,16 @@ if ! adb devices -l | grep "^$DEV " | grep -q 'usb:'; then
 else
     [ "$(wifi)" = 1 ] || { sh_ svc wifi enable; sleep 4; }
     A shell dumpsys battery set ac 1
-    hook --es car TestCar --ez accessory true --ez connected true; sleep 3
-    ok "$(wifi)" "0" "car + cable on the Android Auto port: Wi-Fi off (wired)"
+    hook --es car TestCar --ez accessory true --ez connected true
+    # a car not learned yet gets 10 s to start wired Android Auto by itself (wired-only head units) before Wi-Fi goes off
+    for i in $(seq 1 20); do [ "$(wifi)" = 0 ] && break; sleep 1; done
+    ok "$(wifi)" "0" "car + cable on the Android Auto port: Wi-Fi off (wired, after the 10 s wired-by-itself wait)"
     ok "$(sh_ dumpsys activity services com.pixelcontrols | grep -c 'ServiceRecord.*auto.CarService')" "1" "in-car service running"
     ok "$(up)" "up" "helper survives Wi-Fi off (started over USB, Wireless debugging not needed)"
     hook --ez accessory false --ez connected false
     A shell dumpsys battery reset; sleep 3
+    hook --es forgetcar TestCar   # the simulated car leaves no saved port behind (Car ports page stays the user's)
+    ok "$(sh_ run-as com.pixelcontrols cat shared_prefs/car.xml | grep -c TestCar)" "0" "simulated car forgotten (no saved port left)"
     ok "$(sh_ dumpsys activity services com.pixelcontrols | grep -c 'ServiceRecord.*auto.CarService')" "0" "in-car service stopped"
     ok "$(wifi)" "1" "leaving the car: Wi-Fi back on"
     ok "$(up)" "up" "helper still running"
@@ -168,9 +173,19 @@ if [ "$UNLOCKED" = 1 ] && [ "$(sh_ settings get secure sysui_qs_tiles | grep -c 
 fi
 if [ "$UNLOCKED" = 1 ] && [ "$(sh_ settings get secure sysui_qs_tiles | grep -c 'com.pixelcontrols/.auto.AutoTileService')" = 1 ]; then
     W0=$(wifi); tap .auto.AutoTileService
+    sleep 3
     ok "$(wifi)" "$W0" "Android Auto tile outside the car: Wi-Fi left alone"
+    [ "$(wifi)" = 1 ] || sh_ svc wifi enable
 fi
 ok "$(sh_ settings get secure sysui_qs_tiles | grep -c 'AutoDimTileService')" "0" "AA Dim tile gone from Quick Settings"
+if [ "$UNLOCKED" = 1 ] && [ "$(sh_ settings get secure sysui_qs_tiles | grep -c 'DevOptionsTileService')" = 1 ]; then
+    # 2.16: Android 17 hides the on/off state from apps, so the tile must open Developer options, never About phone
+    A shell input keyevent WAKEUP; A shell cmd statusbar expand-settings; sleep 4
+    A shell cmd statusbar click-tile com.pixelcontrols/.devoptions.DevOptionsTileService; sleep 4
+    TOP=$(sh_ dumpsys activity activities | grep -m1 topResumedActivity)   # Android 17: Settings$DevelopmentSettingsActivity
+    ok "$(echo "$TOP" | grep -qE 'DevelopmentSettings|SubSettings' && echo DevelopmentSettings || echo "$TOP" | grep -oE '[A-Za-z$]+Activity' | head -1)" "DevelopmentSettings" "Developer options tile opens Developer options (not About phone)"
+    A shell input keyevent HOME; sleep 1
+fi
 if [ "$UNLOCKED" = 1 ] && [ "$(sh_ settings get secure sysui_qs_tiles | grep -c 'LowSignalTileService')" = 1 ]; then
     sh_ cmd appops set com.pixelcontrols ACTIVATE_VPN allow
     sh_ sh /data/local/tmp/start_daemon.sh stop >/dev/null   # no helper: everything below must come from the app alone

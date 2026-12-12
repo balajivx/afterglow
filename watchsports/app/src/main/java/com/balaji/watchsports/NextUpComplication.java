@@ -39,6 +39,8 @@ public class NextUpComplication extends ComplicationDataSourceService {
     @Override
     public void onComplicationRequest(ComplicationRequest request, ComplicationRequestListener listener) {
         ComplicationType type = request.getComplicationType();
+        android.util.Log.i("WatchSports", "nextup request id=" + request.getComplicationInstanceId() + " " + type
+                + " immediate=" + request.isImmediateResponseRequired());
         net.execute(() -> {
             SharedPreferences cache = getSharedPreferences("headline2", MODE_PRIVATE); // "headline" held lines from before India A was dropped
             long now = System.currentTimeMillis();
@@ -50,7 +52,10 @@ public class NextUpComplication extends ComplicationDataSourceService {
             // The app has just loaded everything (and asked for this update): its answers are in the cache.
             boolean fresh = now - when.getLong("appAt", 0) < 5 * 60_000L;
             // No network (the watch asleep, or away from the phone): don't try, and don't count it as a check.
-            boolean online = !fresh && (due || live || near) && hasNetwork();
+            // 27 Nov: Wear OS sometimes asks every 3-5 min (not the 15 in the manifest), and a live match went online
+            // every time: near-live scores with Live mode off. Online at most every MIN_GAP; Live mode fetches by itself.
+            boolean spaced = now - when.getLong("onlineAt", 0) >= MIN_GAP;
+            boolean online = !fresh && spaced && (due || live || near) && hasNetwork();
             // Between the 3-hourly full checks, only the sport that is live or about to start goes online.
             java.util.Set<Integer> only = null;
             if (online && !due) {
@@ -59,12 +64,24 @@ public class NextUpComplication extends ComplicationDataSourceService {
                 if (near) only.add(when.getInt("nextSport", Feed.CRICKET));
             }
             List<Feed.Item> all = online ? Feed.load(getCacheDir(), false, only) : Feed.cached(getCacheDir());
+            android.util.Log.i("WatchSports", "nextup online=" + online + " spaced=" + spaced + " live=" + live + " near=" + near + " due=" + due + " fresh=" + fresh);
             // 20 Nov: a check that reached nothing used to count as done, so a Test sat on "STUMPS" for hours
             // after play resumed. Only a check that got an answer counts; a failed one is tried again next time.
+            if (online) when.edit().putLong("onlineAt", now).apply();
             boolean reached = online && Feed.lastFetched > 0;
             if (reached) Moments.check(this, all); // a wicket or a result since the last check: buzz (no extra fetches)
 
             Feed.Item h = Feed.headline(all, now);
+            // A match pinned with "Show on watch face" (v2.2, Pin) takes the slot from the usual pick. While it's on
+            // (or about to start) the widget fetches its feed at its usual pace (MIN_GAP); with Live scores on too,
+            // Live mode's 2-minute fetches mark the cache fresh and the widget stays offline.
+            List<Feed.Item> withOther = Feed.cached(getCacheDir(), true);
+            if (Pin.due(this, withOther, now) && !fresh && (online || spaced) && hasNetwork()) {
+                withOther = Pin.fetch(this);
+                when.edit().putLong("onlineAt", now).apply();
+                android.util.Log.i("WatchSports", "nextup pin fetched=" + Feed.lastFetched);
+            }
+            Feed.Item pinned = Pin.current(this, withOther, now);
 
             if (online || h != null) {
                 Feed.Item n = Feed.nextItem(all, now);
@@ -75,7 +92,19 @@ public class NextUpComplication extends ComplicationDataSourceService {
             }
             String[] parts;
             List<String[]> turns = new java.util.ArrayList<>();   // more than one: the face takes turns
-            if (h != null) {
+            if (pinned != null) {
+                parts = parts(pinned, now);
+                turns.add(parts);
+                // A pinned match that's over keeps its result for up to 2 h (Pin.KEEP_RESULT_MS); meanwhile any other
+                // match in play, or starting before that time is up, takes turns with it (the user, 1 Dec 2026).
+                if (pinned.past) for (Feed.Item o : Feed.headlines(all, now)) {
+                    if (LiveMode.key(o).equals(LiveMode.key(pinned))) continue;
+                    long start = Feed.startOf(o);
+                    if (Feed.isLive(o, now) || (start > now && start <= Pin.resultUntil(this, now))) turns.add(parts(o, now));
+                }
+                rail(pinned, now);
+                cache.edit().putString("t", String.join("\n", parts)).apply();
+            } else if (h != null) {
                 List<Feed.Item> shown = Feed.headlines(all, now);
                 if (shown.isEmpty()) shown = java.util.Collections.singletonList(h);
                 for (Feed.Item t : shown) turns.add(parts(t, now));
@@ -86,17 +115,44 @@ public class NextUpComplication extends ComplicationDataSourceService {
                 String saved = cache.getString("t", null);
                 parts = saved == null ? new String[]{"SPORTS", "No connection", "", "SPT", "--"} : saved.split("\n", -1);
             }
+            // 2026-12-05: a line too wide for the face's bar is split into pages that take turns with the rest
+            // (the user: "alternate between 2 displays" where it was cut off, e.g. live F1's order).
+            if (type == ComplicationType.LONG_TEXT) {
+                if (turns.isEmpty()) turns.add(parts);
+                List<String[]> paged = new java.util.ArrayList<>();
+                for (String[] t : turns) for (String line : faceLines(t, countdownFor(t, now), now)) paged.add(withLine(t, line));
+                turns = paged;
+                parts = turns.get(0);
+            }
             try {
-                ComplicationData first = data(type, parts);
+                if (type == ComplicationType.LONG_TEXT) {
+                    // 2026-12-05: this face's runtime ignores complication timelines (seen on the watch: it got all
+                    // entries and stayed on the first). The face takes turns itself instead, once a minute on its own
+                    // redraw: the text on even minutes, the title (which it doesn't otherwise draw) on odd ones. So:
+                    // the text = this turn, the title = the next (the same line when there's only one). With more
+                    // than two, each answer (every ~15 min) moves on a pair.
+                    // The user (5 Dec): a line cut off shows its two halves in turn (every 8 s on the face). That
+                    // pair comes first; otherwise two matches share the slot, moving on a pair each answer.
+                    for (int k = 0; k + 1 < turns.size(); k++) {
+                        if (turns.get(k)[1].equals(turns.get(k + 1)[1]) && turns.get(k)[0].equals(turns.get(k + 1)[0])) {
+                            listener.onComplicationData(data(type, turns.get(k), turns.get(k + 1)));
+                            return;
+                        }
+                    }
+                    int n = turns.size(), i = n <= 2 ? 0 : (int) ((now / (15 * 60_000L)) % n);
+                    listener.onComplicationData(data(type, turns.get(i), turns.get((i + 1) % n)));
+                    return;
+                }
+                ComplicationData first = data(type, parts, null);
                 if (turns.size() < 2 || first == null) {
                     listener.onComplicationData(first);
                 } else {
-                    // Two (or more) events: alternate every TURN seconds for the next half hour. The face switches by
-                    // itself (no wake-ups, nothing fetched); each countdown keeps ticking on its own.
+                    // Short text (other faces): alternate every TURN seconds for the next half hour, for faces that
+                    // follow timelines (no wake-ups, nothing fetched); each countdown keeps ticking on its own.
                     List<ComplicationData> each = new java.util.ArrayList<>();
-                    for (String[] t : turns) each.add(data(type, t));
+                    for (String[] t : turns) each.add(data(type, t, null));
                     List<TimelineEntry> entries = new java.util.ArrayList<>();
-                    java.time.Instant t0 = java.time.Instant.ofEpochMilli(now);
+                    java.time.Instant t0 = java.time.Instant.ofEpochMilli(now - now % (TURN * 1000L));
                     for (int k = 1; k < TURNS; k++) {
                         java.time.Instant a = t0.plusSeconds((long) k * TURN), b = a.plusSeconds(TURN);
                         entries.add(new TimelineEntry(new TimeInterval(a, b), each.get(k % each.size())));
@@ -108,8 +164,11 @@ public class NextUpComplication extends ComplicationDataSourceService {
         });
     }
 
-    /** Seconds each event stays on the face, and how many turns (half an hour) one answer covers. */
-    static final int TURN = 15, TURNS = 120;
+    /** The widget's own fetches are at least this far apart (Live mode and the app fetch on their own). */
+    static final long MIN_GAP = 12 * 60_000L;
+
+    /** Short text timelines: seconds each event stays on, and how many turns (half an hour). */
+    static final int TURN = 60, TURNS = 30;
 
     /** {label, head, body, shortTitle, shortText, start, day, track} for one event. */
     private static String[] parts(Feed.Item h, long now) {
@@ -120,12 +179,20 @@ public class NextUpComplication extends ComplicationDataSourceService {
         // Race week: the circuit's own outline stands in for the flag (a track drawing per circuit).
         String track = h.sport == Feed.F1 && h.circuit != null && !h.past && start - now < 7 * 24 * 3600_000L ? h.circuit : "";
         if (h.live && h.resume > 0 && now >= h.resume) start = 0; // play is due: no countdown (see label)
+        if (h.sport == Feed.OTHER) {
+            // A followed match from other scores: a short title by its feed, and the face line made in faceLine0.
+            String code = "FOOTBALL".equals(h.tag) ? "FTB" : "TENNIS".equals(h.tag) ? "TEN" : "CRK";
+            String score = h.body == null ? "" : h.body.split("  ·  ")[0];
+            return new String[]{label(h, now), h.head, h.body == null ? "" : h.body, code,
+                    h.live ? (score.length() <= 7 && !score.isEmpty() ? score : "LIVE") : h.past ? "FT" : Feed.clock(h.time),
+                    String.valueOf(start), day, track};
+        }
         return new String[]{label(h, now), h.head, h.body, h.shortTitle, h.shortText, String.valueOf(start), day, track};
     }
 
     @Override
     public ComplicationData getPreviewData(ComplicationType type) {
-        return data(type, new String[]{"ARSENAL", "Arsenal v Hull City", "Today 20:30  ·  Premier League", "ARS", "20:30"});
+        return data(type, new String[]{"ARSENAL", "Arsenal v Hull City", "Today 20:30  ·  Premier League", "ARS", "20:30"}, null);
     }
 
     /**
@@ -152,28 +219,42 @@ public class NextUpComplication extends ComplicationDataSourceService {
      */
     static String label(Feed.Item h, long now) {
         if (h.live) return h.resume == 0 ? "LIVE" : now < h.resume ? "STUMPS" : "PLAY";
+        if (h.sport == Feed.OTHER) return h.tag == null ? "SPORTS" : h.tag;
         return h.sport == Feed.CRICKET ? "CRICKET" : h.sport == Feed.FOOTBALL ? "ARSENAL" : "F1";
     }
 
-    /** {label, head, body, shortTitle, shortText} as the type asked for. */
-    private ComplicationData data(ComplicationType type, String[] p) {
+    /**
+     * {label, head, body, shortTitle, shortText} as the type asked for. Long text: [next] (the face's other
+     * minute) goes in the title; without one, the title repeats the line.
+     */
+    private ComplicationData data(ComplicationType type, String[] p, String[] next) {
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
         PlainComplicationText desc = text(p[1] + ", " + p[2]);
         long start = p.length > 5 ? parseLong(p[5]) : 0;
         long now = System.currentTimeMillis();
-        boolean countdown = start > now && start - now < 24 * 3600_000L; // further off, the day and time read better
+        boolean countdown = countdownFor(p, now);
         if (type == ComplicationType.SHORT_TEXT) {
             ComplicationText t = countdown ? countdown(start, null, false) : text(p[4]);
             return new ShortTextComplicationData.Builder(t, desc).setTitle(text(p[3])).setTapAction(open)
                     .setMonochromaticImage(icon(p)).build();
         }
         if (type == ComplicationType.LONG_TEXT) {
-            String line = faceLine(p, countdown, now);
+            String line = p.length > 8 && !p[8].isEmpty() ? p[8] : faceLine(p, countdown, now);
             // Stumps: whole hours ("Day 3 in 16h") leave room for both scores; minutes in the last hour.
             ComplicationText t = line.contains("^1") ? countdown(start, line, "STUMPS".equals(p[0])) : text(line);
-            return new LongTextComplicationData.Builder(t, desc).setTitle(text(p[0])).setTapAction(open)
-                    .setMonochromaticImage(icon(p)).build();
+            ComplicationText other = t;
+            if (next != null && next != p) {
+                long s2 = next.length > 5 ? parseLong(next[5]) : 0;
+                String l2 = next.length > 8 && !next[8].isEmpty() ? next[8] : faceLine(next, countdownFor(next, now), now);
+                other = l2.contains("^1") ? countdown(s2, l2, "STUMPS".equals(next[0])) : text(l2);
+            }
+            // The face's odd minute draws the small image as the second line's sport icon.
+            String[] second = next != null ? next : p;
+            return new LongTextComplicationData.Builder(t, desc).setTitle(other).setTapAction(open)
+                    .setMonochromaticImage(icon(p))
+                    .setSmallImage(new androidx.wear.watchface.complications.data.SmallImage.Builder(iconRes(second),
+                            androidx.wear.watchface.complications.data.SmallImageType.ICON).build()).build();
         }
         return null;
     }
@@ -191,30 +272,99 @@ public class NextUpComplication extends ComplicationDataSourceService {
         return faceLine0(p, countdown, now).replace("  ·  ", " · ");
     }
 
+    /** Whether the line counts down (a start within a day; further off, the day and time read better). */
+    static boolean countdownFor(String[] p, long now) {
+        long start = p.length > 5 ? parseLong(p[5]) : 0;
+        return start > now && start - now < 24 * 3600_000L;
+    }
+
+    /** [p] with its face line fixed to [line] (slot 8), so one event can show as two pages. */
+    private static String[] withLine(String[] p, String line) {
+        String[] q = java.util.Arrays.copyOf(p, Math.max(p.length, 9));
+        for (int i = 0; i < q.length; i++) if (q[i] == null) q[i] = "";
+        q[8] = line;
+        return q;
+    }
+
+    /**
+     * The face line as one page when it fits, else two (or more) pages that each fit; the face takes turns.
+     *   live F1  "Abu Dhabi · FP3 · RUS leads"  then  "FP3 · LEC P6 · HAM P7"
+     *   other    the first part (who / what) stays on every page, the rest shared out in order.
+     */
+    static List<String> faceLines(String[] p, boolean countdown, long now) {
+        List<String> pages = new java.util.ArrayList<>();
+        if ("F1".equals(p[3]) && "LIVE".equals(p[0]) && p[2] != null && p[2].contains(" leads")) {
+            // ESPN's running order: "FP3  ·  RUS leads  ·  LEC P6 HAM P7" (race: "Lap 23  ·  ...").
+            String[] b = p[2].split("\\s+·\\s+");
+            String session = b[0], leads = "", ferrari = "";
+            for (String s : b) {
+                if (s.endsWith(" leads")) leads = s;
+                else if (s.matches("([A-Z]{3} P\\d+ ?)+")) ferrari = s.trim().replace(" P", "\u0000").replace(" ", " · ").replace("\u0000", " P");
+            }
+            String race = shortRace(p[1]);
+            String one = race + " · " + session + (leads.isEmpty() ? "" : " · " + leads);
+            String all = ferrari.isEmpty() ? one : one + " · " + ferrari;
+            if (fits(all)) return java.util.Collections.singletonList(all);
+            pages.add(fits(one) ? one : session + (leads.isEmpty() ? "" : " · " + leads));
+            if (!ferrari.isEmpty()) pages.add(session + " · " + ferrari);
+            return pages;
+        }
+        String line = faceLine(p, countdown, now);
+        if (fitsShown(line)) return java.util.Collections.singletonList(line);
+        String[] bits = line.split(" · ");
+        if (bits.length < 2) return java.util.Collections.singletonList(line); // nothing to share out
+        if (bits.length == 2) return java.util.Arrays.asList(bits[0], bits[1]); // who, then when / the score
+        // The first part (who / what) leads every page while it leaves room; when it's that wide on its own,
+        // it gets a page to itself and the rest are packed after it.
+        boolean lead = fitsShown(bits[0] + " · " + bits[1]);
+        String anchor = lead ? bits[0] : "", page = anchor;
+        if (!lead) pages.add(bits[0]);
+        for (int i = 1; i < bits.length; i++) {
+            String more = page.isEmpty() ? bits[i] : page + " · " + bits[i];
+            if (!page.equals(anchor) && !fitsShown(more)) {
+                pages.add(page);
+                more = anchor.isEmpty() ? bits[i] : anchor + " · " + bits[i];
+            }
+            page = more;
+        }
+        pages.add(page);
+        return pages;
+    }
+
+    /** fits() with a countdown at its widest ("16h 59m"). */
+    private static boolean fitsShown(String line) {
+        return fits(line.replace("^1", "16h 59m"));
+    }
+
     private static String faceLine0(String[] p, boolean countdown, long now) {
+        if ("FTB".equals(p[3]) || "TEN".equals(p[3])) return otherLine(p);
         boolean arsenal = p[1].contains("Arsenal"), f1 = "F1".equals(p[3]);
         long start = p.length > 5 ? parseLong(p[5]) : 0;
         String head = p[1].replace("Arsenal", "ARS");
         // 2026-11-23: club names pushed the kick-off time off the face: both sides as 3-letter codes ("NEW vs ARS").
         if (arsenal) head = teamCodes(p[1]);
         if (f1) head = shortRace(head);
-        if ("STUMPS".equals(p[0]) && p[2].matches(".*\\d.*")) {
-            String score = p[2].replaceAll("\\s*\\([^)]*\\)", "");
+        // 2026-12-05: live F1 went through the cricket score code (no race name, too wide); faceLines() pages it.
+        if (f1 && "LIVE".equals(p[0]) && p[2] != null && p[2].contains(" leads")) {
+            List<String> pages = faceLines(p, countdown, now);
+            return pages.get(0);
+        }
+        boolean scored = p[2].matches(".*\\d.*") && !arsenal;
+        if ("STUMPS".equals(p[0]) && scored) {
+            // 2026-11-30: the side batting first, its innings now and what it needs ("IND 115/1 · need 303").
+            String core = cricketLine(p[2], false);
             String day = p.length > 6 && !p[6].isEmpty() ? "Day " + p[6] : "Play";
-            String line = score + " · " + day + " in ^1";
-            // With "^1" as "16h"; a Test's later innings leave no room for the countdown.
-            return countdown && line.replace("  ·  ", " · ").length() + 1 <= 33 ? line : score + "  ·  Stumps";
+            String line = core + " · " + day + " in ^1";
+            if (countdown && fits(line.replace("^1", "16h"))) return line;
+            return fits(core + " · Stumps") ? core + " · Stumps" : core;
         }
-        if ("PLAY".equals(p[0]) && p[2].matches(".*\\d.*")) {
+        if ("PLAY".equals(p[0]) && scored) {
             // Play is due again; the score is the last one we had until the feed is reached.
-            String score = p[2].replaceAll("\\s*\\([^)]*\\)", "");
-            return score + "  ·  " + (p.length > 6 && !p[6].isEmpty() ? "Day " + p[6] + " on" : "play on");
+            String core = cricketLine(p[2], false);
+            String on = core + " · " + (p.length > 6 && !p[6].isEmpty() ? "Day " + p[6] + " on" : "play on");
+            return fits(on) ? on : core;
         }
-        if ("LIVE".equals(p[0]) && p[2].matches(".*\\d.*") && !arsenal) {
-            // Live cricket: just the scores, without the overs; a Test's second innings needs LIVE's room.
-            String scores = p[2].replaceAll("\\s*\\([^)]*\\)", "");
-            return scores.contains("&") ? scores : "LIVE  ·  " + scores;
-        }
+        if ("LIVE".equals(p[0]) && scored) return cricketLine(p[2], true);
         if ("LIVE".equals(p[0])) return head + "  ·  LIVE";
         if (f1 && p[2].startsWith("Podium")) {
             // The last race: where the Ferraris finished ("Brazilian · LEC P8 · HAM P9"), else the winner.
@@ -233,6 +383,105 @@ public class NextUpComplication extends ComplicationDataSourceService {
                 : when.replaceAll("^[A-Z][a-z]{2} (\\d{1,2} [A-Z][a-z]{2}) ", "$1 ");
         if (f1) when = when.replace("Qualifying", "Quali").replace("Sprint Shootout", "Sprint Q");
         return when.isEmpty() ? head : head + "  ·  " + when;
+    }
+
+    /**
+     * Live cricket for the face (2026-11-30: the old "both sides, every innings" line was cut off): the side
+     * batting now first, its current innings only, then the one thing that matters:
+     *   chasing, limited overs  "IND 120/3 · need 45 off 30"     chasing, Test  "IND 115/1 · need 303"
+     *   Test, behind or ahead   "IND 120/3 · trail by 236"       "NZ 307/5 · lead by 417"
+     *   first innings           "IND 182/3 · 31 ov"              innings break  "NZ 307/5d · IND 246"
+     * From ESPN's scores as the feed keeps them: "NZ 356 & 307/5d  ·  IND 246 & 115/1 (52 ov, target 418)".
+     */
+    static String cricketLine(String body, boolean withOvers) {
+        String[] sides = body.split("\\s+·\\s+");
+        String[] code = new String[sides.length], inns = new String[sides.length];
+        int bat = -1;
+        for (int i = 0; i < sides.length; i++) {
+            String s = sides[i].trim();
+            int sp = s.indexOf(' ');
+            if (sp < 0) return body.replaceAll("\\s*\\([^)]*\\)", "").replace("  ·  ", " · ");
+            code[i] = s.substring(0, sp);
+            inns[i] = s.substring(sp + 1).trim();
+            // Overs in brackets: the side batting now (the chasing side if ever both have them).
+            if (inns[i].contains("(") && (bat < 0 || inns[i].contains("target"))) bat = i;
+        }
+        if (sides.length > 2 || bat < 0) {
+            // Between innings (or one side only): each side's latest innings.
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < sides.length; i++) {
+                if (code[i] == null) continue;
+                String[] parts = inns[i].replaceAll("\\s*\\([^)]*\\)", "").split("\\s*&\\s*");
+                b.append(b.length() > 0 ? " · " : "").append(code[i]).append(' ').append(parts[parts.length - 1]);
+            }
+            return b.toString();
+        }
+        int other = sides.length == 2 ? 1 - bat : -1;
+        String mine = inns[bat];
+        String bracket = mine.substring(mine.indexOf('(') + 1).replaceAll("\\).*", "");
+        String[] myInns = mine.replaceAll("\\s*\\([^)]*\\)", "").split("\\s*&\\s*");
+        String now = myInns[myInns.length - 1];
+        String head = code[bat] + " " + now;
+        java.util.regex.Matcher t = java.util.regex.Pattern.compile("target (\\d+)").matcher(bracket);
+        java.util.regex.Matcher ov = java.util.regex.Pattern.compile("([\\d.]+)(?:/(\\d+))? ov").matcher(bracket);
+        boolean overs = ov.find();
+        if (t.find()) {
+            int need = Integer.parseInt(t.group(1)) - runs(now);
+            if (need <= 0) return head;
+            if (overs && ov.group(2) != null) {
+                String[] o = ov.group(1).split("\\.");
+                int left = Integer.parseInt(ov.group(2)) * 6 - Integer.parseInt(o[0]) * 6 - (o.length > 1 ? Integer.parseInt(o[1]) : 0);
+                if (left > 0) return head + " · need " + need + " off " + left;
+            }
+            return head + " · need " + need;
+        }
+        if (other >= 0 && inns[other].matches("\\d.*")) {
+            int lead = 0;
+            for (String i : myInns) lead += runs(i);
+            for (String i : inns[other].replaceAll("\\s*\\([^)]*\\)", "").split("\\s*&\\s*")) lead -= runs(i);
+            return head + (lead > 0 ? " · lead by " + lead : lead < 0 ? " · trail by " + -lead : " · level");
+        }
+        return overs && withOvers ? head + " · " + ov.group(1) + " ov" : head;
+    }
+
+    private static int runs(String innings) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d+)").matcher(innings.trim());
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    /** Barlow SemiBold at the face's 23 px, tenths of a pixel for ' '..'~' (from the font file). */
+    private static final int[] W = {50,60,70,140,100,180,130,40,60,60,80,100,50,70,50,90,100,60,100,100,110,100,100,90,100,100,60,50,100,100,100,100,170,100,110,110,110,100,100,110,110,50,100,110,100,120,120,110,110,100,110,100,100,110,110,150,110,100,90,80,90,80,100,90,50,100,100,100,100,100,70,100,100,50,50,100,50,150,100,100,100,100,70,90,60,100,100,140,100,90,80,70,40,70,110};
+
+    /** Whether a line fits the face's sports bar (248 px after the icon; 2 px kept spare). */
+    static boolean fits(String line) {
+        int w = 0;
+        for (char c : line.toCharArray()) w += c >= 32 && c <= 126 ? W[c - 32] : c == '·' ? 50 : 100;
+        return w <= 2460;
+    }
+
+    /**
+     * A followed football or tennis match (other scores): "RMA 2–1 BAR · 67'", "RMA 2–1 BAR · FT",
+     * "SIN v ALC · LIVE" (tennis sets don't fit beside the names; the app shows them).
+     */
+    static String otherLine(String[] p) {
+        String[] side = p[1].split(" v ", 2);
+        String a = side.length == 2 ? teamCode(lastWord(side[0], p[3])) : p[1];
+        String b = side.length == 2 ? teamCode(lastWord(side[1], p[3])) : "";
+        String[] body = p[2].split("  ·  ");
+        if ("FTB".equals(p[3]) && body.length > 0 && body[0].matches("\\d+\\s*[–-]\\s*\\d+")) {
+            String score = body[0].replace(" ", "").replace("-", "–");
+            String when = "LIVE".equals(p[0]) ? (body.length > 1 ? body[1] : "LIVE") : "FT";
+            return a + " " + score + " " + b + "  ·  " + when;
+        }
+        String mid = b.isEmpty() ? a : a + " v " + b;
+        return mid + "  ·  " + ("LIVE".equals(p[0]) ? "LIVE" : p[4]);
+    }
+
+    /** Tennis players go by surname ("Jannik Sinner" -> "Sinner"); football teams as they are. */
+    private static String lastWord(String name, String code) {
+        if (!"TEN".equals(code)) return name.trim();
+        String[] w = name.trim().split("\\s+");
+        return w[w.length - 1];
     }
 
     /** "Saudi Arabian GP" -> "Saudi": the flag says it's F1, and the race's name has to share the line. */
@@ -300,11 +549,17 @@ public class NextUpComplication extends ComplicationDataSourceService {
      * week, the Grand Prix's circuit (ic_track_<circuitId>) when it's one we have.
      */
     private MonochromaticImage icon(String[] p) {
+        return new MonochromaticImage.Builder(iconRes(p)).build();
+    }
+
+    private android.graphics.drawable.Icon iconRes(String[] p) {
         String shortTitle = p[3];
-        int res = "F1".equals(shortTitle) ? R.drawable.ic_f1 : "ARS".equals(shortTitle) ? R.drawable.ic_football : R.drawable.ic_cricket;
+        int res = "F1".equals(shortTitle) ? R.drawable.ic_f1
+                : "ARS".equals(shortTitle) || "FTB".equals(shortTitle) ? R.drawable.ic_football
+                : "TEN".equals(shortTitle) ? R.drawable.ic_tennis : R.drawable.ic_cricket;
         int track = trackIcon(this, p.length > 7 ? p[7] : "", "ic_track_");
         if (track != 0) res = track;
-        return new MonochromaticImage.Builder(android.graphics.drawable.Icon.createWithResource(this, res)).build();
+        return android.graphics.drawable.Icon.createWithResource(this, res);
     }
 
     /** The drawable "<prefix><circuitId>" (ic_track_vegas, track_vegas), or 0 when there's none. */

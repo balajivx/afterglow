@@ -133,6 +133,9 @@ ok "$(q STATUS | grep -c low_signal=1)" "1" "STATUS shows it"
 ok "$(settings get global low_power)|$(settings get global private_dns_mode)" "0|hostname" "app-owned settings untouched"
 ok "$(q OFF)" "OK:OFF" "OFF"
 ok "$(saver)|$(types)" "off|11111111111111111111" "Data Saver off, 5G allowed again"
+ok "$(q 'BOOST_ON keep5g')" "OK:BOOST_ON" "BOOST_ON keep5g (strong 5G)"
+ok "$(saver)|$(types)" "on|11111111111111111111" "Data Saver on, 5G kept"
+q OFF >/dev/null
 touch $D/saver; q BOOST_ON >/dev/null; q OFF >/dev/null
 ok "$(saver)" "on" "your own Data Saver (on before) stays on"
 rm -f $D/saver
